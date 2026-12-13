@@ -26,6 +26,7 @@ KINDS = ("apps", "artifacts")
 MAX_BODY = 1_000_000
 
 FRAME_CSP = "sandbox allow-scripts allow-downloads; connect-src 'none'; form-action 'none'"
+FRAME_POPUP_CSP = "sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox; connect-src 'none'; form-action 'none'"
 ARTIFACT_CSP = "sandbox allow-scripts allow-downloads; form-action 'none'"
 
 SDK = """<script>
@@ -59,7 +60,7 @@ HOST_PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>%(title)s</title>
 <style>html, body, iframe { margin: 0; border: 0; width: 100%%; height: 100%%; display: block; }</style>
-<iframe sandbox="allow-scripts allow-downloads" src="/apps/%(title)s/frame"></iframe>
+<iframe sandbox="%(sandbox)s" allow="clipboard-write" src="/apps/%(title)s/frame"></iframe>
 <script>
 const frame = document.querySelector("iframe");
 addEventListener("message", async (e) => {
@@ -93,6 +94,11 @@ def db_path(name):
 
 def page_exists(kind, name):
     return kind in KINDS and bool(NAME.fullmatch(name)) and page_path(kind, name).is_file()
+
+
+def allows_popups(page):
+    """Allow explicitly opted-in apps to open user-clicked external links in tabs."""
+    return '<meta name="tinyapps-permissions" content="allow-popups">' in page
 
 
 def _deny_attach(action, *_):
@@ -198,10 +204,16 @@ class Handler(BaseHTTPRequestHandler):
             case ["artifacts", name] if page_exists("artifacts", name):
                 self.send(200, page_path("artifacts", name).read_bytes(), csp=ARTIFACT_CSP)
             case ["apps", name] if page_exists("apps", name):
-                self.send(200, HOST_PAGE % {"title": name, "api": json.dumps(f"/api/apps/{name}/sql")})
+                page = page_path("apps", name).read_text(encoding="utf-8")
+                popup = allows_popups(page)
+                sandbox = "allow-scripts allow-downloads"
+                if popup:
+                    sandbox += " allow-popups allow-popups-to-escape-sandbox"
+                self.send(200, HOST_PAGE % {"title": name, "api": json.dumps(f"/api/apps/{name}/sql"), "sandbox": sandbox})
             case ["apps", name, "frame"] if page_exists("apps", name):
                 page = page_path("apps", name).read_text(encoding="utf-8")
-                self.send(200, inject(page, SDK % {"name": json.dumps(name)}), csp=FRAME_CSP)
+                csp = FRAME_POPUP_CSP if allows_popups(page) else FRAME_CSP
+                self.send(200, inject(page, SDK % {"name": json.dumps(name)}), csp=csp)
             case _:
                 self.send_json(404, {"error": "not found"})
 

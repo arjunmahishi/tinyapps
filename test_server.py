@@ -47,7 +47,7 @@ class TinyappsTest(unittest.TestCase):
     def test_app_pages_and_sql(self):
         res, data = self.request("GET", "/apps/todo")
         self.assertEqual(res.status, 200)
-        self.assertIn('<iframe sandbox="allow-scripts allow-downloads" src="/apps/todo/frame">', data)
+        self.assertIn('<iframe sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="/apps/todo/frame">', data)
 
         res, data = self.request("GET", "/apps/todo/frame")
         self.assertEqual(res.status, 200)
@@ -66,6 +66,20 @@ class TinyappsTest(unittest.TestCase):
             con.execute("INSERT INTO todos (title) VALUES ('eggs')")
         status, body = self.sql("SELECT title FROM todos WHERE id >= ? ORDER BY id", [new_id])
         self.assertEqual((status, body), (200, {"rows": [{"title": "milk"}, {"title": "eggs"}]}))
+
+    def test_popup_permission_is_opt_in(self):
+        server.page_path("apps", "popup").write_text(
+            '<!doctype html><meta name="tinyapps-permissions" content="allow-popups">'
+        )
+        res, data = self.request("GET", "/apps/popup")
+        self.assertEqual(res.status, 200)
+        self.assertIn(
+            '<iframe sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"',
+            data,
+        )
+        res, _ = self.request("GET", "/apps/popup/frame")
+        self.assertEqual(res.status, 200)
+        self.assertEqual(res.getheader("Content-Security-Policy"), server.FRAME_POPUP_CSP)
 
     def test_sql_errors(self):
         for sql in ("ATTACH DATABASE '/tmp/x.sqlite' AS x", "SELECT 1; SELECT 2", "SELEC nope"):
