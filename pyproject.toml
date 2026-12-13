@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tinyapps"
-version = "0.1.0"
+version = "0.2.0"
 description = "An extremely minimal, self-hosted, stateful app builder your agents can use."
 readme = "README.md"
 license = "MIT"
