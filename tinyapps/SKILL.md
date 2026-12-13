@@ -9,7 +9,10 @@ Base URL: `<TINYAPPS_BASE_URL>`. If this is a placeholder, ask the user for the 
 - App (saves data): `~/tinyapps/web/apps/<name>.html` → `<base>/apps/<name>`
 - Artifact (static): `~/tinyapps/web/artifacts/<name>.html` → `<base>/artifacts/<name>`
 - Database: `~/tinyapps/data/<name>.sqlite`, apps only, never served. Write it directly with Python `sqlite3`.
-- Names match `^[a-z0-9][a-z0-9-]{0,62}$`. Writing a file publishes it.
+- Folders (optional, nestable; group apps and artifacts together):
+  - `~/tinyapps/web/<folder>/apps/<name>.html` → `<base>/apps/<folder>/<name>` (DB: `~/tinyapps/web/<folder>/data/<name>.sqlite`)
+  - `~/tinyapps/web/<folder>/artifacts/<name>.html` → `<base>/artifacts/<folder>/<name>`
+- Each segment matches `^[a-z0-9][a-z0-9-]{0,62}$` (folder segments cannot be `apps`, `artifacts`, `data`, or `frame`; item names cannot be `frame`). Writing a file publishes it.
 
 ## Sandbox
 Pages are one self-contained HTML file (inline or CDN CSS/JS). No storage, cookies, dialogs or popups.
@@ -20,7 +23,7 @@ Apps can't make network requests; artifacts can't reach `/api`.
 The app and you may write at the same time; keep transactions short.
 
 ## Delete (only when asked; permanent)
-`rm ~/tinyapps/web/apps/<name>.html ~/tinyapps/data/<name>.sqlite*` or `rm ~/tinyapps/web/artifacts/<name>.html`
+`tinyapps delete apps <name>` or `tinyapps delete artifacts <name>` (use `<folder>/<name>` for foldered items).
 
 ## Check
 `curl -so /dev/null -w '%{http_code}' http://127.0.0.1:8080/<apps|artifacts>/<name>` → 200. Service: `systemctl --user status tinyapps`.

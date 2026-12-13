@@ -67,6 +67,22 @@ class TinyappsTest(unittest.TestCase):
         status, body = self.sql("SELECT title FROM todos WHERE id >= ? ORDER BY id", [new_id])
         self.assertEqual((status, body), (200, {"rows": [{"title": "milk"}, {"title": "eggs"}]}))
 
+        # Foldered app uses web/<folder>/apps/<name>.html and web/<folder>/data/<name>.sqlite.
+        folder_app = server.page_path("apps", "career/tracker")
+        folder_app.parent.mkdir(parents=True, exist_ok=True)
+        folder_app.write_text("<!doctype html><html><head><title>c</title></head><body>career</body></html>")
+        self.addCleanup(lambda: server.delete("apps", "career/tracker") if folder_app.exists() else None)
+
+        res, data = self.request("GET", "/apps/career/tracker")
+        self.assertEqual(res.status, 200)
+        self.assertIn('src="/apps/career/tracker/frame"', data)
+        res, data = self.request("GET", "/apps/career/tracker/frame")
+        self.assertEqual(res.status, 200)
+        self.assertIn('name: "career/tracker"', data)
+        self.assertEqual(self.sql("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)", app="career/tracker"), (200, {"rows": []}))
+        self.assertEqual(server.db_path("career/tracker"), server.HOME / "web" / "career" / "data" / "tracker.sqlite")
+        self.assertTrue(server.db_path("career/tracker").exists())
+
     def test_popup_permission_is_opt_in(self):
         server.page_path("apps", "popup").write_text(
             '<!doctype html><meta name="tinyapps-permissions" content="allow-popups">'
@@ -103,14 +119,27 @@ class TinyappsTest(unittest.TestCase):
         self.assertEqual(self.sql("SELECT 1", app="report")[0], 404)
 
     def test_combined_collection_pages(self):
+        folder_app = server.page_path("apps", "career/tracker")
+        folder_art = server.page_path("artifacts", "career/notes")
+        nested_art = server.page_path("artifacts", "career/eu/map")
+        for p, body in ((folder_app, "<h1>t</h1>"), (folder_art, "<h1>n</h1>"), (nested_art, "<h1>m</h1>")):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body)
+        self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in (folder_app, folder_art, nested_art)])
+
         for path in ("/apps", "/artifacts"):
             with self.subTest(path=path):
                 res, data = self.request("GET", path)
                 self.assertEqual(res.status, 200)
+                self.assertIn('<section id="folders"', data)
                 self.assertIn('<section id="apps"', data)
                 self.assertIn('<section id="artifacts"', data)
                 self.assertIn('href="/apps/todo"', data)
                 self.assertIn('href="/artifacts/report"', data)
+                self.assertIn('href="/apps/career/tracker"', data)
+                self.assertIn('href="/artifacts/career/notes"', data)
+                self.assertIn('href="/artifacts/career/eu/map"', data)
+                self.assertIn("Career / Eu", data)
 
     def test_artifact(self):
         res, data = self.request("GET", "/artifacts/report")
@@ -122,7 +151,9 @@ class TinyappsTest(unittest.TestCase):
     def test_nothing_else_is_served(self):
         self.sql("SELECT 1")  # make sure the database file exists
         for path in ("/apps/todo.sqlite", "/data/todo.sqlite", "/apps/../data/todo.sqlite", "/web/apps/todo.html",
-                     "/apps/todo.html", "/apps/Bad_Name", "/artifacts/todo", "/apps/report", "/artifacts/report/frame"):
+                     "/apps/todo.html", "/apps/Bad_Name", "/artifacts/todo", "/apps/report", "/artifacts/report/frame",
+                     "/apps/data/todo", "/apps/apps/todo", "/apps/frame", "/apps/career/frame",
+                     "/apps/career/data/tracker.sqlite", "/web/career/data/tracker.sqlite"):
             with self.subTest(path=path):
                 self.assertEqual(self.request("GET", path)[0].status, 404)
 
@@ -134,11 +165,20 @@ class TinyappsTest(unittest.TestCase):
         self.assertFalse(server.page_path("apps", "gone").exists())
         self.assertFalse(list(server.db_path("gone").parent.glob("gone.sqlite*")))
 
+        folder_gone = server.page_path("apps", "tmp/gone")
+        folder_gone.parent.mkdir(parents=True, exist_ok=True)
+        folder_gone.write_text("<p>bye</p>")
+        self.sql("CREATE TABLE t (x)", app="tmp/gone")
+        self.assertTrue(server.db_path("tmp/gone").exists())
+        server.delete("apps", "tmp/gone")
+        self.assertFalse(folder_gone.exists())
+        self.assertFalse(list(server.db_path("tmp/gone").parent.glob("gone.sqlite*")))
+
         server.page_path("artifacts", "old").write_text("<p>old</p>")
         server.delete("artifacts", "old")
         self.assertFalse(server.page_path("artifacts", "old").exists())
 
-        for kind, name in (("apps", "../todo"), ("pages", "todo"), ("apps", "missing")):
+        for kind, name in (("apps", "../todo"), ("pages", "todo"), ("apps", "missing"), ("apps", "data/x"), ("apps", "a/frame")):
             with self.subTest(kind=kind, name=name), self.assertRaises(SystemExit):
                 server.delete(kind, name)
 
