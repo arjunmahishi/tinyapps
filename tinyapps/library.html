@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0c0e12">
+<title>tinyapps</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0c0e12;
+    --surface: #13161d;
+    --surface-hover: #181c26;
+    --folder-bg: #101319;
+    --border: rgba(255, 255, 255, 0.075);
+    --border-hover: rgba(255, 255, 255, 0.16);
+    --text: #eef1f6;
+    --muted: #8a94a6;
+    --dim: #5d6678;
+    --app: #34d399;
+    --app-bg: rgba(52, 211, 153, 0.1);
+    --artifact: #60a5fa;
+    --artifact-bg: rgba(96, 165, 250, 0.1);
+    --folder: #fbbf24;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .shell {
+    width: min(100% - 40px, 920px);
+    margin: 0 auto;
+    padding: 28px 0 64px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #34d399, #60a5fa);
+    color: #0b0e13;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0;
+  }
+
+  .collection {
+    margin-top: 32px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .section-head h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+
+  .count {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--dim);
+  }
+
+  .folders-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .folder-group {
+    background: var(--folder-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+  }
+
+  .folder-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 2px 12px;
+  }
+
+  .folder-head h3 {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+
+  .folder-icon {
+    color: var(--folder);
+    flex: none;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    gap: 10px;
+  }
+
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 58px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: inherit;
+    text-decoration: none;
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+  }
+
+  .item:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-1px);
+  }
+
+  .item-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+
+  .item-icon.apps {
+    background: var(--app-bg);
+    color: var(--app);
+  }
+
+  .item-icon.artifacts {
+    background: var(--artifact-bg);
+    color: var(--artifact);
+  }
+
+  .item-copy {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .item-copy strong {
+    font-size: 13.5px;
+    font-weight: 550;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .item-copy small {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .open {
+    flex: none;
+    color: var(--dim);
+    transition: color 0.14s ease, transform 0.14s ease;
+  }
+
+  .item:hover .open {
+    color: var(--text);
+    transform: translate(1px, -1px);
+  }
+
+  .empty {
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px dashed var(--border);
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  @media (max-width: 600px) {
+    .shell {
+      width: min(100% - 28px, 920px);
+      padding: 20px 0 48px;
+    }
+
+    .topbar {
+      padding-bottom: 16px;
+    }
+
+    .folder-group {
+      padding: 12px;
+    }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark">t</span>tinyapps</a>
+  </header>
+  {{SECTIONS}}
+</main>
+</body>
+</html>

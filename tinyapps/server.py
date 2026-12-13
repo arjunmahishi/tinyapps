@@ -187,26 +187,48 @@ def discover():
     return root_items, folders
 
 
-def _render_card(kind, item, ref, show_kind=False):
-    mark = "◈" if kind == "apps" else "▧"
-    badge = f'<span class="kind-badge kind-{kind}">{kind[:-1]}</span>' if show_kind else ""
+ICON_APP = (
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>'
+    '<rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>'
+)
+ICON_ARTIFACT = (
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+    '<polyline points="14 2 14 8 20 8"/></svg>'
+)
+ICON_FOLDER = (
+    '<svg class="folder-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>'
+)
+ICON_OPEN = (
+    '<svg class="open" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>'
+)
+
+
+def _render_card(kind, item, ref):
+    icon = ICON_APP if kind == "apps" else ICON_ARTIFACT
     label = html.escape(item.replace("-", " ").title())
     return (
-        f'<a class="item card" href="/{kind}/{ref}"><span class="item-mark" aria-hidden="true">{mark}</span>'
-        f'<span class="item-copy"><span class="item-title"><strong>{label}</strong>{badge}</span>'
-        f'<small>/{kind}/{ref}</small></span><span class="open" aria-hidden="true">↗</span></a>'
+        f'<a class="item" href="/{kind}/{ref}"><span class="item-icon {kind}">{icon}</span>'
+        f'<span class="item-copy"><strong>{label}</strong>'
+        f'<small>/{kind}/{ref}</small></span>{ICON_OPEN}</a>'
     )
 
 
 def listing():
     root_items, folders = discover()
     sections = []
-    nav = []
     if folders:
         folder_blocks = []
         for folder_path, items in folders:
             folder_label = " / ".join(p.replace("-", " ").title() for p in folder_path.split("/"))
-            cards = "".join(_render_card(k, item, ref, show_kind=True) for k, item, ref in items)
+            cards = "".join(_render_card(k, item, ref) for k, item, ref in items)
             app_count = sum(1 for k, _, _ in items if k == "apps")
             art_count = len(items) - app_count
             parts = []
@@ -217,39 +239,28 @@ def listing():
             summary = " · ".join(parts)
             folder_blocks.append(
                 f'<div class="folder-group" id="folder-{html.escape(folder_path.replace("/", "-"))}">'
-                f'<div class="folder-head"><h3><span class="folder-mark" aria-hidden="true">▤</span>'
-                f'{html.escape(folder_label)}</h3><span class="count">{summary}</span></div>'
+                f'<div class="folder-head"><h3>{ICON_FOLDER}{html.escape(folder_label)}</h3>'
+                f'<span class="count">{summary}</span></div>'
                 f'<div class="grid">{cards}</div></div>'
             )
         sections.append(
             f'<section id="folders" class="collection"><div class="section-head"><h2>Folders</h2>'
-            f'<span class="count">{len(folders):02d} {"folder" if len(folders) == 1 else "folders"}</span></div>'
-            f'{"".join(folder_blocks)}</section>'
+            f'<span class="count">{len(folders)}</span></div>'
+            f'<div class="folders-list">{"".join(folder_blocks)}</div></section>'
         )
-        nav.append(f'<a href="#folders">Folders <span>{len(folders):02d}</span></a>')
     for kind in KINDS:
         items = [(k, item, ref) for k, item, ref in root_items if k == kind]
         title = kind.title()
-        cards = "".join(_render_card(k, item, ref) for k, item, ref in items)
-        if not cards:
-            empty_msg = f"No unfoldered {kind}." if folders else f"New {kind} will show up here when they’re ready."
-            cards = f'<div class="empty card"><span class="empty-icon">✳</span><h3>No {kind} yet</h3><p>{empty_msg}</p></div>'
+        if items:
+            body = f'<div class="grid">{"".join(_render_card(k, item, ref) for k, item, ref in items)}</div>'
+        else:
+            body = '<p class="empty">None</p>'
         sections.append(
             f'<section id="{kind}" class="collection"><div class="section-head"><h2>{title}</h2>'
-            f'<span class="count">{len(items):02d} {kind}</span></div><div class="grid">{cards}</div></section>'
+            f'<span class="count">{len(items)}</span></div>{body}</section>'
         )
-        nav.append(f'<a href="#{kind}">{title} <span>{len(items):02d}</span></a>')
-    return f'''<!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0d12"><title>Tinyapps · Library</title>
-<link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.24/dist/full.min.css" rel="stylesheet" type="text/css">
-<script src="https://cdn.tailwindcss.com"></script>
-<style>
-:root{{color-scheme:dark}}*{{box-sizing:border-box}}body{{min-height:100vh;margin:0;background:radial-gradient(ellipse at 50% -20%,#1f2b3d 0,transparent 55%),#0b0d12;color:#eff2f8;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}}.shell{{width:min(100% - 40px,900px);margin:0 auto;padding:42px 0 72px}}.nav{{display:flex;align-items:center;justify-content:space-between;margin-bottom:70px}}.brand{{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:750;letter-spacing:.02em;color:#f4f6fa;text-decoration:none}}.mark{{display:grid;place-items:center;width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,#83e2c4,#8db5ff);color:#101821;font-weight:900}}.nav-note{{color:#8792a3;font-size:12px}}.eyebrow{{font:700 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.16em;color:#8be0c4}}h1{{font-size:clamp(38px,7vw,58px);line-height:1.02;letter-spacing:-.055em;margin:13px 0 12px}}.intro{{max-width:570px;color:#a2adbd;font-size:15px;line-height:1.65;margin:0}}.tabs{{display:flex;gap:6px;border-bottom:1px solid #252d3a;margin:34px 0 18px;padding-bottom:10px}}.tabs a{{color:#9ca8b9;text-decoration:none;font-size:13px;font-weight:650;padding:8px 12px;border-radius:9px}}.tabs a:hover{{background:#202b3b;color:#e8f4f0}}.count{{color:#8290a3;font:12px ui-monospace,monospace}}.tabs a span{{font:11px ui-monospace,monospace;color:#8290a3;margin-left:5px}}.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:12px}}.item{{display:flex;align-items:center;gap:13px;padding:16px;text-decoration:none;color:inherit;background:linear-gradient(145deg,#171d28,#121720);border:1px solid #273142;border-radius:14px;transition:transform .16s,border-color .16s,background .16s}}.item:hover{{transform:translateY(-2px);border-color:#527564;background:#19241f}}.item-mark{{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:#202d33;color:#9ce8ca;font-size:20px}}.item-copy{{min-width:0;display:flex;flex-direction:column;gap:4px}}.item-title{{display:flex;align-items:center;gap:7px;flex-wrap:wrap}}.item-copy strong{{font-size:14px;line-height:1.25;text-transform:capitalize;overflow-wrap:anywhere}}.item-copy small{{color:#7f8da1;font:11px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis}}.kind-badge{{font:600 10px/1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;padding:3px 6px;border-radius:6px;border:1px solid transparent}}.kind-apps{{background:#182b27;color:#8be0c4;border-color:#2b4d45}}.kind-artifacts{{background:#1b2538;color:#9bbcf7;border-color:#2d4063}}.open{{margin-left:auto;color:#91a3b9;font-size:17px}}.empty{{grid-column:1/-1;text-align:center;padding:48px 20px;background:#121720;border:1px dashed #303a49;border-radius:16px}}.empty-icon{{color:#8be0c4;font-size:23px}}.empty h3{{margin:10px 0 5px;font-size:17px}}.empty p{{color:#8d99aa;font-size:13px;margin:0}}footer{{margin-top:50px;padding-top:16px;border-top:1px solid #202733;color:#667386;font-size:11px}}.collection{{margin-top:32px}}.section-head{{display:flex;align-items:baseline;justify-content:space-between;margin:0 2px 12px}}.section-head h2{{font-size:18px;letter-spacing:-.02em;margin:0}}.folder-group{{margin-top:14px;padding:16px;background:rgba(18,23,32,.65);border:1px solid #232c3b;border-radius:16px}}.folder-head{{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 2px 12px}}.folder-head h3{{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;letter-spacing:-.01em;margin:0;color:#e5ebf5}}.folder-mark{{color:#8be0c4;font-size:14px}}@media(max-width:600px){{.shell{{width:min(100% - 30px,900px);padding-top:25px}}.nav{{margin-bottom:52px}}.nav-note{{font-size:11px}}.folder-group{{padding:12px}}}}
-</style></head><body><main class="shell"><header class="nav"><a class="brand" href="/"><span class="mark">t</span>tinyapps</a><span class="nav-note">Small tools, ready to open</span></header>
-<div class="eyebrow">Your collection</div><h1>Library</h1><p class="intro">Apps and standalone artifacts, together in one place.</p>
-<nav class="tabs" aria-label="Collections">{''.join(nav)}</nav>{''.join(sections)}
-<footer>tinyapps <span aria-hidden="true">·</span> a home for small useful things</footer></main></body></html>'''
+    template = resources.files("tinyapps").joinpath("library.html").read_text(encoding="utf-8")
+    return template.replace("{{SECTIONS}}", "".join(sections))
 
 
 def delete(kind, name):

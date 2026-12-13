@@ -22,4 +22,4 @@ tinyapps = "tinyapps.server:main"
 packages = ["tinyapps"]
 
 [tool.setuptools.package-data]
-tinyapps = ["SKILL.md"]
+tinyapps = ["SKILL.md", "library.html"]
