@@ -44,6 +44,9 @@ pipx install tinyapps
 tinyapps        # serves ~/tinyapps on :8080
 ```
 
+It answers only to IP addresses and `localhost`. To reach it by name (a proxy,
+tunnel or LAN hostname), list the names: `TINYAPPS_HOSTS=apps.example.com tinyapps`.
+
 Then give your agent the skill, printed by `tinyapps skill`. For Hermes:
 
 ```bash

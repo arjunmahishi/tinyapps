@@ -47,6 +47,7 @@ class TinyappsTest(unittest.TestCase):
     def test_app_pages_and_sql(self):
         res, data = self.request("GET", "/apps/todo")
         self.assertEqual(res.status, 200)
+        self.assertEqual(res.getheader("Content-Security-Policy"), "frame-ancestors 'none'")
         self.assertIn('<iframe sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="/apps/todo/frame">', data)
 
         res, data = self.request("GET", "/apps/todo/frame")
@@ -66,6 +67,7 @@ class TinyappsTest(unittest.TestCase):
             con.execute("INSERT INTO todos (title) VALUES ('eggs')")
         status, body = self.sql("SELECT title FROM todos WHERE id >= ? ORDER BY id", [new_id])
         self.assertEqual((status, body), (200, {"rows": [{"title": "milk"}, {"title": "eggs"}]}))
+        self.assertEqual(self.sql("SELECT x'00ff' AS b"), (200, {"rows": [{"b": "00ff"}]}))
 
         # Foldered app uses web/<folder>/apps/<name>.html and web/<folder>/data/<name>.sqlite.
         folder_app = server.page_path("apps", "career/tracker")
@@ -115,6 +117,12 @@ class TinyappsTest(unittest.TestCase):
             with self.subTest(label):
                 res, _ = self.request("POST", "/api/apps/todo/sql", '{"sql": "SELECT 1"}', headers)
                 self.assertEqual(res.status, want)
+        # DNS rebinding: an unlisted name pointed at this machine.
+        res, _ = self.request("POST", "/api/apps/todo/sql", '{"sql": "SELECT 1"}',
+                              {"Host": "evil.example", "Origin": "http://evil.example", "Content-Type": "application/json"})
+        self.assertEqual(res.status, 403)
+        res, _ = self.request("GET", "/apps/todo", headers={"Host": "evil.example"})
+        self.assertEqual(res.status, 403)
         # Artifacts have no database.
         self.assertEqual(self.sql("SELECT 1", app="report")[0], 404)
 
@@ -127,7 +135,7 @@ class TinyappsTest(unittest.TestCase):
             p.write_text(body)
         self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in (folder_app, folder_art, nested_art)])
 
-        for path in ("/apps", "/artifacts"):
+        for path in ("/", "/apps", "/artifacts"):
             with self.subTest(path=path):
                 res, data = self.request("GET", path)
                 self.assertEqual(res.status, 200)

@@ -6,10 +6,15 @@ Usage:
   tinyapps delete apps <name>      delete an app page and its database
   tinyapps delete artifacts <name>
   tinyapps skill                   print the agent skill (SKILL.md)
+
+Environment: TINYAPPS_HOME (default ~/tinyapps), TINYAPPS_HOST (default 0.0.0.0),
+TINYAPPS_PORT, and TINYAPPS_HOSTS (comma-separated host names to serve besides IP
+addresses and localhost).
 """
 
 import json
 import html
+import ipaddress
 import os
 import re
 import sqlite3
@@ -25,10 +30,18 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KINDS = ("apps", "artifacts")
 RESERVED_FOLDERS = {"apps", "artifacts", "data", "frame"}
 MAX_BODY = 1_000_000
+# IP addresses and localhost are always served; other names must be listed, so a
+# DNS-rebinding page (attacker's name pointed at this machine) is refused.
+ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get("TINYAPPS_HOSTS", "").split(",") if h.strip()} | {"localhost"}
 
-FRAME_CSP = "sandbox allow-scripts allow-downloads; connect-src 'none'; form-action 'none'"
-FRAME_POPUP_CSP = "sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox; connect-src 'none'; form-action 'none'"
-ARTIFACT_CSP = "sandbox allow-scripts allow-downloads; form-action 'none'"
+SANDBOX = "allow-scripts allow-downloads"
+POPUP_SANDBOX = SANDBOX + " allow-popups allow-popups-to-escape-sandbox"
+FRAME_CSP = f"sandbox {SANDBOX}; connect-src 'none'; form-action 'none'"
+FRAME_POPUP_CSP = f"sandbox {POPUP_SANDBOX}; connect-src 'none'; form-action 'none'"
+ARTIFACT_CSP = f"sandbox {SANDBOX}; form-action 'none'"
+# The host page relays SQL for whatever document sits in its iframe; a site that framed
+# it could navigate that iframe to its own page and use the database.
+HOST_CSP = "frame-ancestors 'none'"
 
 SDK = """<script>
 window.app = (() => {
@@ -116,6 +129,21 @@ def db_path(name):
 
 def page_exists(kind, name):
     return kind in KINDS and bool(parse_ref(name)) and page_path(kind, name).is_file()
+
+
+def host_allowed(host):
+    """Serve IP addresses, localhost and TINYAPPS_HOSTS names only."""
+    try:
+        name = urlsplit(f"//{host}").hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return name in ALLOWED_HOSTS
 
 
 def allows_popups(page):
@@ -238,7 +266,7 @@ def listing():
                 parts.append(f'{art_count} {"artifact" if art_count == 1 else "artifacts"}')
             summary = " · ".join(parts)
             folder_blocks.append(
-                f'<div class="folder-group" id="folder-{html.escape(folder_path.replace("/", "-"))}">'
+                f'<div class="folder-group">'
                 f'<div class="folder-head"><h3>{ICON_FOLDER}{html.escape(folder_label)}</h3>'
                 f'<span class="count">{summary}</span></div>'
                 f'<div class="grid">{cards}</div></div>'
@@ -290,17 +318,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def send_json(self, status, obj):
-        self.send(status, json.dumps(obj), "application/json")
+        # SQLite values are JSON-ready except BLOBs, which are sent as hex strings.
+        self.send(status, json.dumps(obj, default=bytes.hex), "application/json")
 
     def parts(self):
         return urlsplit(self.path).path.strip("/").split("/")
 
     def do_GET(self):
+        if not host_allowed(self.headers.get("Host", "")):
+            return self.send_json(403, {"error": "unknown host"})
         match self.parts():
-            case [""]:
-                self.send(200, '<!doctype html><meta charset="utf-8"><title>tinyapps</title>'
-                          '<ul><li><a href="/apps">apps</a></li><li><a href="/artifacts">artifacts</a></li></ul>')
-            case [kind] if kind in KINDS:
+            case [""] | ["apps"] | ["artifacts"]:
                 self.send(200, listing())
             case ["artifacts", *rest] if rest and page_exists("artifacts", rest):
                 ref = "/".join(rest)
@@ -313,15 +341,15 @@ class Handler(BaseHTTPRequestHandler):
             case ["apps", *rest] if rest and page_exists("apps", rest):
                 ref = "/".join(rest)
                 page = page_path("apps", ref).read_text(encoding="utf-8")
-                popup = allows_popups(page)
-                sandbox = "allow-scripts allow-downloads"
-                if popup:
-                    sandbox += " allow-popups allow-popups-to-escape-sandbox"
-                self.send(200, HOST_PAGE % {"title": ref, "api": json.dumps(f"/api/apps/{ref}/sql"), "sandbox": sandbox})
+                sandbox = POPUP_SANDBOX if allows_popups(page) else SANDBOX
+                self.send(200, HOST_PAGE % {"title": ref, "api": json.dumps(f"/api/apps/{ref}/sql"), "sandbox": sandbox},
+                          csp=HOST_CSP)
             case _:
                 self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        if not host_allowed(self.headers.get("Host", "")):
+            return self.send_json(403, {"error": "unknown host"})
         match self.parts():
             case ["api", "apps", *rest, "sql"] if rest and page_exists("apps", rest):
                 self.handle_sql("/".join(rest))

@@ -15,11 +15,12 @@ Base URL: `<TINYAPPS_BASE_URL>`. If this is a placeholder, ask the user for the 
 - Each segment matches `^[a-z0-9][a-z0-9-]{0,62}$` (folder segments cannot be `apps`, `artifacts`, `data`, or `frame`; item names cannot be `frame`). Writing a file publishes it.
 
 ## Sandbox
-Pages are one self-contained HTML file (inline or CDN CSS/JS). No storage, cookies, dialogs or popups.
+Pages are one self-contained HTML file (inline or CDN CSS/JS). No storage, cookies or dialogs.
+Popups are off; for apps that open user-clicked links in new tabs, add exactly `<meta name="tinyapps-permissions" content="allow-popups">`.
 Apps can't make network requests; artifacts can't reach `/api`.
 
 ## Data
-`await app.sql(sql, params)` runs one statement and returns rows. Use `?` params.
+`await app.sql(sql, params)` runs one statement and returns rows. Use `?` params. BLOBs come back as hex strings.
 The app and you may write at the same time; keep transactions short.
 
 ## Delete (only when asked; permanent)
