@@ -9,3 +9,10 @@ release:
 	$(RUN) build pyproject-build
 	$(RUN) twine twine check dist/*
 	$(RUN) twine twine upload dist/*
+
+# End-to-end test in the installed Google Chrome; Playwright lives in a throwaway venv.
+.PHONY: test-browser
+test-browser:
+	python3 -m venv .venv-test
+	.venv-test/bin/pip install -q playwright
+	.venv-test/bin/python -m unittest test_browser

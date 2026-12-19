@@ -13,12 +13,15 @@ addresses and localhost).
 """
 
 import json
+import hashlib
 import html
 import ipaddress
 import os
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -27,6 +30,8 @@ from urllib.parse import urlsplit
 HOME = Path(os.environ.get("TINYAPPS_HOME", Path.home() / "tinyapps"))
 PORT = int(os.environ.get("TINYAPPS_PORT", "8080"))
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+HASH = re.compile(r"[0-9a-f]{64}")
+CTYPE = re.compile(r"[\w.+-]+/[\w.+-]+")
 KINDS = ("apps", "artifacts")
 RESERVED_FOLDERS = {"apps", "artifacts", "data", "frame"}
 MAX_BODY = 1_000_000
@@ -53,16 +58,25 @@ window.app = (() => {
     if (!p) return;
     pending.delete(e.data.id);
     if (e.data.error) p.reject(new Error(e.data.error));
-    else p.resolve(e.data.rows);
+    else p.resolve(e.data.result);
   });
   return {
     name: %(name)s,
-    sql(sql, params = []) {
+    send(msg) {
       return new Promise((resolve, reject) => {
         const id = ++next;
         pending.set(id, { resolve, reject });
-        parent.postMessage({ type: "tinyapps:sql", id, sql, params }, "*");
+        parent.postMessage({ id, ...msg }, "*");
       });
+    },
+    sql(sql, params = []) {
+      return this.send({ type: "tinyapps:sql", sql, params });
+    },
+    putBlob(blob) {
+      return this.send({ type: "tinyapps:put-blob", blob });
+    },
+    deleteBlob(hash) {
+      return this.send({ type: "tinyapps:delete-blob", hash });
     },
   };
 })();
@@ -78,17 +92,25 @@ HOST_PAGE = """<!doctype html>
 <script>
 const frame = document.querySelector("iframe");
 addEventListener("message", async (e) => {
-  if (e.source !== frame.contentWindow || !e.data || e.data.type !== "tinyapps:sql") return;
-  const { id, sql, params } = e.data;
+  if (e.source !== frame.contentWindow || !e.data || !e.data.type?.startsWith("tinyapps:")) return;
+  const { id } = e.data;
+  const api = %(api)s;
+  let url = api, init;
+  if (e.data.type === "tinyapps:sql") {
+    url += "/sql";
+    init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sql: e.data.sql, params: e.data.params }) };
+  } else if (e.data.type === "tinyapps:put-blob") {
+    url += "/blobs";
+    init = { method: "POST", body: e.data.blob };
+  } else if (e.data.type === "tinyapps:delete-blob") {
+    url += "/blobs/" + e.data.hash;
+    init = { method: "DELETE" };
+  } else return;
   let reply;
   try {
-    const res = await fetch(%(api)s, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sql, params }),
-    });
+    const res = await fetch(url, init);
     const body = await res.json();
-    reply = res.ok ? { id, rows: body.rows } : { id, error: body.error || res.statusText };
+    reply = res.ok ? { id, result: body.rows ?? body.hash } : { id, error: body.error || res.statusText };
   } catch (err) {
     reply = { id, error: String(err) };
   }
@@ -169,6 +191,34 @@ def run_sql(name, sql, params):
             return [dict(row) for row in con.execute(sql, params).fetchall()]
     finally:
         con.close()
+
+
+def blob_dir(name):
+    return db_path(name).with_suffix("") / "blobs"
+
+
+def put_blob(name, stream, length, ctype):
+    """Write a stream to the app's blob folder; the SHA-256 of its content is the reference."""
+    folder = blob_dir(name)
+    folder.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        try:
+            while length:
+                chunk = stream.read(min(1_000_000, length))
+                if not chunk:
+                    raise OSError("upload ended early")
+                digest.update(chunk)
+                tmp.write(chunk)
+                length -= len(chunk)
+        except Exception:
+            tmp.close()
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+    ref = digest.hexdigest()
+    Path(tmp.name).replace(folder / ref)
+    (folder / f"{ref}.type").write_text(ctype if ctype and CTYPE.fullmatch(ctype) else "application/octet-stream")
+    return ref
 
 
 def inject(page, script):
@@ -301,6 +351,7 @@ def delete(kind, name):
     if kind == "apps":
         for suffix in ("", "-wal", "-shm"):
             Path(f"{db_path(name)}{suffix}").unlink(missing_ok=True)
+        shutil.rmtree(db_path(name).with_suffix(""), ignore_errors=True)
     print(f"deleted {kind[:-1]} {name}")
 
 
@@ -338,29 +389,68 @@ class Handler(BaseHTTPRequestHandler):
                 page = page_path("apps", ref).read_text(encoding="utf-8")
                 csp = FRAME_POPUP_CSP if allows_popups(page) else FRAME_CSP
                 self.send(200, inject(page, SDK % {"name": json.dumps(ref)}), csp=csp)
+            case ["apps", *rest, "blobs", h] if rest and HASH.fullmatch(h) and page_exists("apps", rest):
+                ref = "/".join(rest)
+                path = blob_dir(ref) / h
+                try:
+                    data = path.read_bytes()
+                except FileNotFoundError:
+                    return self.send_json(404, {"error": "not found"})
+                type_file = path.with_suffix(".type")
+                self.send(200, data, type_file.read_text() if type_file.is_file() else "application/octet-stream")
             case ["apps", *rest] if rest and page_exists("apps", rest):
                 ref = "/".join(rest)
                 page = page_path("apps", ref).read_text(encoding="utf-8")
                 sandbox = POPUP_SANDBOX if allows_popups(page) else SANDBOX
-                self.send(200, HOST_PAGE % {"title": ref, "api": json.dumps(f"/api/apps/{ref}/sql"), "sandbox": sandbox},
+                self.send(200, HOST_PAGE % {"title": ref, "api": json.dumps(f"/api/apps/{ref}"), "sandbox": sandbox},
                           csp=HOST_CSP)
             case _:
                 self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        self.handle_api()
+
+    def do_DELETE(self):
+        self.handle_api()
+
+    def handle_api(self):
         if not host_allowed(self.headers.get("Host", "")):
             return self.send_json(403, {"error": "unknown host"})
-        match self.parts():
-            case ["api", "apps", *rest, "sql"] if rest and page_exists("apps", rest):
+        match self.command, self.parts():
+            case "POST", ["api", "apps", *rest, "sql"] if rest and page_exists("apps", rest):
                 self.handle_sql("/".join(rest))
+            case "DELETE", ["api", "apps", *rest, "blobs", h] if rest and HASH.fullmatch(h) and page_exists("apps", rest):
+                if not self.from_host_page():
+                    return
+                path = blob_dir("/".join(rest)) / h
+                if not path.is_file():
+                    return self.send_json(404, {"error": "not found"})
+                path.unlink()
+                path.with_name(h + ".type").unlink(missing_ok=True)
+                self.send_json(200, {"hash": h})
+            case "POST", ["api", "apps", *rest, "blobs"] if rest and page_exists("apps", rest):
+                if not self.from_host_page():
+                    return
+                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    self.send_json(200, {"hash": put_blob("/".join(rest), self.rfile, length, self.headers.get("Content-Type"))})
+                except OSError as exc:
+                    self.log_error("blob upload failed: %r", exc)
+                    self.send_json(400, {"error": str(exc)})
             case _:
                 self.send_json(404, {"error": "not found"})
 
-    def handle_sql(self, name):
-        # Only the host page may call the API; sandboxed pages send Origin "null". Compare
-        # hosts, not schemes, so it keeps working behind a TLS-terminating proxy.
+    def from_host_page(self):
+        """Only the host page may call the API; sandboxed pages send Origin "null". Compare
+        hosts, not schemes, so it keeps working behind a TLS-terminating proxy."""
         if urlsplit(self.headers.get("Origin", "")).netloc != self.headers.get("Host"):
-            return self.send_json(403, {"error": "forbidden origin"})
+            self.send_json(403, {"error": "forbidden origin"})
+            return False
+        return True
+
+    def handle_sql(self, name):
+        if not self.from_host_page():
+            return
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.send_json(415, {"error": "expected application/json"})
         try:

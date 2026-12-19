@@ -99,6 +99,22 @@ class TinyappsTest(unittest.TestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual(res.getheader("Content-Security-Policy"), server.FRAME_POPUP_CSP)
 
+    def test_blobs(self):
+        origin = {"Origin": f"http://{self.host}"}
+        res, data = self.request("POST", "/api/apps/todo/blobs", b"\x00png", {**origin, "Content-Type": "image/png"})
+        ref = server.hashlib.sha256(b"\x00png").hexdigest()
+        self.assertEqual((res.status, json.loads(data)), (200, {"hash": ref}))
+        res, data = self.request("GET", f"/apps/todo/blobs/{ref}")
+        self.assertEqual((res.status, res.getheader("Content-Type"), data), (200, "image/png", "\x00png"))
+        # Blobs belong to one app; a reference that is not a hash is refused.
+        server.page_path("apps", "other").write_text("<p>o</p>")
+        self.assertEqual(self.request("GET", f"/apps/other/blobs/{ref}")[0].status, 404)
+        self.assertEqual(self.request("GET", f"/apps/todo/blobs/{ref}.type")[0].status, 404)
+        self.assertEqual(self.request("POST", "/api/apps/todo/blobs", b"x", {"Origin": "null"})[0].status, 403)
+        self.assertEqual(self.request("DELETE", f"/api/apps/todo/blobs/{ref}", headers=origin)[0].status, 200)
+        self.assertEqual(self.request("GET", f"/apps/todo/blobs/{ref}")[0].status, 404)
+        self.assertEqual(self.request("DELETE", f"/api/apps/todo/blobs/{ref}", headers=origin)[0].status, 404)
+
     def test_sql_errors(self):
         for sql in ("ATTACH DATABASE '/tmp/x.sqlite' AS x", "SELECT 1; SELECT 2", "SELEC nope"):
             with self.subTest(sql=sql):
@@ -168,10 +184,12 @@ class TinyappsTest(unittest.TestCase):
     def test_delete(self):
         server.page_path("apps", "gone").write_text("<p>bye</p>")
         self.sql("CREATE TABLE t (x)", app="gone")
+        self.request("POST", "/api/apps/gone/blobs", b"x", {"Origin": f"http://{self.host}"})
         self.assertTrue(server.db_path("gone").exists())
         server.delete("apps", "gone")
         self.assertFalse(server.page_path("apps", "gone").exists())
         self.assertFalse(list(server.db_path("gone").parent.glob("gone.sqlite*")))
+        self.assertFalse(server.blob_dir("gone").exists())
 
         folder_gone = server.page_path("apps", "tmp/gone")
         folder_gone.parent.mkdir(parents=True, exist_ok=True)

@@ -10,6 +10,7 @@ agent the rules.
 
 - **Apps** at `/apps/<name>`: an HTML page with its own SQLite database.
 - **Artifacts** at `/artifacts/<name>`: a static page (report, chart, mockup).
+- **Files**: apps can store files on disk and keep their references in the database.
 
 ## Alternatives
 

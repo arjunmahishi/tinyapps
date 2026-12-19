@@ -23,6 +23,9 @@ Apps can't make network requests; artifacts can't reach `/api`.
 `await app.sql(sql, params)` runs one statement and returns rows. Use `?` params. BLOBs come back as hex strings.
 The app and you may write at the same time; keep transactions short.
 
+## Files
+`const hash = await app.putBlob(file)` stores a `File` or `Blob` beside the database and returns its SHA-256; no size limit. Serve it at `<base>/apps/<name>/blobs/<hash>` (for example in `<img src>`). `await app.deleteBlob(hash)` removes it. Keep filenames and other metadata in SQLite.
+
 ## Delete (only when asked; permanent)
 `tinyapps delete apps <name>` or `tinyapps delete artifacts <name>` (use `<folder>/<name>` for foldered items).
 
