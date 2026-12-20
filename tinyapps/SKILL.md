@@ -24,7 +24,7 @@ Apps can't make network requests; artifacts can't reach `/api`.
 The app and you may write at the same time; keep transactions short.
 
 ## Files
-`const hash = await app.putBlob(file)` stores a `File` or `Blob` beside the database and returns its SHA-256; no size limit. Serve it at `<base>/apps/<name>/blobs/<hash>` (for example in `<img src>`). `await app.deleteBlob(hash)` removes it. Keep filenames and other metadata in SQLite.
+`const hash = await app.putBlob(file)` stores a `File` or `Blob` beside the database and returns its SHA-256; no size limit. Serve it at `<base>/apps/<name>/blobs/<hash>` (for example in `<img src>`). Blob GETs support single HTTP byte ranges (`206 Partial Content`, `Content-Range`, `Accept-Ranges: bytes`) for audio/video streaming and seeking. `await app.deleteBlob(hash)` removes it. Keep filenames and other metadata in SQLite.
 
 ## Delete (only when asked; permanent)
 `tinyapps delete apps <name>` or `tinyapps delete artifacts <name>` (use `<folder>/<name>` for foldered items).

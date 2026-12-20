@@ -372,6 +372,67 @@ class Handler(BaseHTTPRequestHandler):
         # SQLite values are JSON-ready except BLOBs, which are sent as hex strings.
         self.send(status, json.dumps(obj, default=bytes.hex), "application/json")
 
+    def send_blob(self, path, ctype):
+        """Stream a stored blob, honoring single byte-range requests for media clients."""
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            return self.send_json(404, {"error": "not found"})
+
+        start, end = 0, size - 1
+        status = 200
+        range_header = self.headers.get("Range", "")
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if match:
+            first, last = match.groups()
+            if not first and not last:
+                match = None
+            elif not first:
+                suffix = int(last)
+                if suffix <= 0 or size == 0:
+                    return self.send_range_error(size)
+                start, end = max(0, size - suffix), size - 1
+                status = 206
+            else:
+                start = int(first)
+                end = min(int(last), size - 1) if last else size - 1
+                if size == 0 or start >= size or end < start:
+                    return self.send_range_error(size)
+                status = 206
+
+        length = max(0, end - start + 1) if size else 0
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+
+        try:
+            with path.open("rb") as blob:
+                blob.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = blob.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def send_range_error(self, size):
+        self.send_response(416)
+        self.send_header("Content-Range", f"bytes */{size}")
+        self.send_header("Content-Length", "0")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
     def parts(self):
         return urlsplit(self.path).path.strip("/").split("/")
 
@@ -392,12 +453,9 @@ class Handler(BaseHTTPRequestHandler):
             case ["apps", *rest, "blobs", h] if rest and HASH.fullmatch(h) and page_exists("apps", rest):
                 ref = "/".join(rest)
                 path = blob_dir(ref) / h
-                try:
-                    data = path.read_bytes()
-                except FileNotFoundError:
-                    return self.send_json(404, {"error": "not found"})
                 type_file = path.with_suffix(".type")
-                self.send(200, data, type_file.read_text() if type_file.is_file() else "application/octet-stream")
+                ctype = type_file.read_text() if type_file.is_file() else "application/octet-stream"
+                self.send_blob(path, ctype)
             case ["apps", *rest] if rest and page_exists("apps", rest):
                 ref = "/".join(rest)
                 page = page_path("apps", ref).read_text(encoding="utf-8")

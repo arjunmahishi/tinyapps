@@ -106,6 +106,22 @@ class TinyappsTest(unittest.TestCase):
         self.assertEqual((res.status, json.loads(data)), (200, {"hash": ref}))
         res, data = self.request("GET", f"/apps/todo/blobs/{ref}")
         self.assertEqual((res.status, res.getheader("Content-Type"), data), (200, "image/png", "\x00png"))
+        self.assertEqual(res.getheader("Accept-Ranges"), "bytes")
+
+        res, data = self.request("GET", f"/apps/todo/blobs/{ref}", headers={"Range": "bytes=1-2"})
+        self.assertEqual((res.status, data), (206, "pn"))
+        self.assertEqual(res.getheader("Content-Range"), "bytes 1-2/4")
+        self.assertEqual(res.getheader("Content-Length"), "2")
+
+        res, data = self.request("GET", f"/apps/todo/blobs/{ref}", headers={"Range": "bytes=-2"})
+        self.assertEqual((res.status, data), (206, "ng"))
+        self.assertEqual(res.getheader("Content-Range"), "bytes 2-3/4")
+
+        res, data = self.request("GET", f"/apps/todo/blobs/{ref}", headers={"Range": "bytes=4-"})
+        self.assertEqual(res.status, 416)
+        self.assertEqual(res.getheader("Content-Range"), "bytes */4")
+        self.assertEqual(data, "")
+
         # Blobs belong to one app; a reference that is not a hash is refused.
         server.page_path("apps", "other").write_text("<p>o</p>")
         self.assertEqual(self.request("GET", f"/apps/other/blobs/{ref}")[0].status, 404)
