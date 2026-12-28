@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -129,6 +130,46 @@ func assertFailed(t *testing.T, result ProcessResult) {
 	}
 	if result.Stderr == "" {
 		t.Errorf("expected an error on stderr\nstdout: %s", result.Stdout)
+	}
+}
+
+func TestCLIHelp(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	env := map[string]string{"TINYAPPS_HOME": home, "TINYAPPS_PORT": "not-a-port"}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want []string
+		fail bool
+	}{
+		{"root help", []string{"--help"}, []string{"Usage: tinyapps [command]", "skill", "delete", "list"}, false},
+		{"skill help", []string{"skill", "-h"}, []string{"Usage: tinyapps skill"}, false},
+		{"delete help", []string{"delete", "--help"}, []string{"Usage: tinyapps delete <apps|artifacts> <name>"}, false},
+		{"list help", []string{"list", "--help"}, []string{"Usage: tinyapps list [apps|artifacts]"}, false},
+		{"unknown command", []string{"unknown"}, []string{`unknown command "unknown"`, "Usage: tinyapps [command]"}, true},
+		{"invalid arguments", []string{"delete", "apps"}, []string{"Usage: tinyapps delete <apps|artifacts> <name>"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := runProcess(t, 5*time.Second, env, tt.args...)
+			output := result.Stdout
+			if tt.fail {
+				assertFailed(t, result)
+				if result.Stdout != "" {
+					t.Errorf("unexpected stdout: %q", result.Stdout)
+				}
+				output = result.Stderr
+			} else if result.ExitCode != 0 || result.Stderr != "" {
+				t.Fatalf("help failed: %+v", result)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(output, want) {
+					t.Errorf("output %q missing %q", output, want)
+				}
+			}
+		})
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("help created configured home %s (stat error: %v)", home, err)
 	}
 }
 

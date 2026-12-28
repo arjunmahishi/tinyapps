@@ -2,6 +2,7 @@ package cli
 
 import (
 	_ "embed"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/arjunmahishi/tinyapps/internal/core"
 	"github.com/arjunmahishi/tinyapps/internal/server"
@@ -17,6 +19,50 @@ import (
 
 //go:embed SKILL.md
 var skillMarkdown string
+
+type command struct {
+	name     string
+	summary  string
+	required []string
+	optional []string
+	run      func([]string) error
+}
+
+var commands = []command{
+	{name: "skill", summary: "Print the tinyapps agent skill", run: printSkill},
+	{name: "delete", summary: "Permanently remove a page and its data", required: []string{"<apps|artifacts>", "<name>"}, run: deletePage},
+	{name: "list", summary: "List apps and artifacts with their file paths", optional: []string{"apps|artifacts"}, run: listPages},
+}
+
+func (cmd command) usage() string {
+	usage := "Usage: tinyapps " + cmd.name
+	for _, arg := range cmd.required {
+		usage += " " + arg
+	}
+	for _, arg := range cmd.optional {
+		usage += " [" + arg + "]"
+	}
+	return usage
+}
+
+const rootUsage = "Usage: tinyapps [command]"
+
+func printHelp(text string) error {
+	if _, err := io.WriteString(os.Stdout, text); err != nil {
+		return fmt.Errorf("print help: %w", err)
+	}
+	return nil
+}
+
+func rootHelp() string {
+	var help strings.Builder
+	help.WriteString(rootUsage + "\n\nStart the server when no command is given.\n\nCommands:\n")
+	for _, cmd := range commands {
+		fmt.Fprintf(&help, "  %-8s %s\n", cmd.name, cmd.summary)
+	}
+	help.WriteString("\nRun tinyapps <command> --help for command usage.\n")
+	return help.String()
+}
 
 func parseFlags(name string, args []string) ([]string, error) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -30,8 +76,11 @@ func parseFlags(name string, args []string) ([]string, error) {
 // Run executes the tinyapps command-line entry point.
 func Run(args []string) error {
 	args, err := parseFlags("tinyapps", args)
+	if errors.Is(err, flag.ErrHelp) {
+		return printHelp(rootHelp())
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("%w\n%s", err, rootUsage)
 	}
 	if len(args) == 0 {
 		config, err := LoadConfig()
@@ -41,46 +90,49 @@ func Run(args []string) error {
 		return serve(config)
 	}
 
-	switch args[0] {
-	case "skill":
-		args, err = parseFlags("tinyapps skill", args[1:])
+	for _, cmd := range commands {
+		if cmd.name != args[0] {
+			continue
+		}
+		positionals, err := parseFlags("tinyapps "+cmd.name, args[1:])
+		if errors.Is(err, flag.ErrHelp) {
+			return printHelp(cmd.usage() + "\n\n" + cmd.summary + "\n")
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("%w\n%s", err, cmd.usage())
 		}
-		if len(args) != 0 {
-			return fmt.Errorf("usage: tinyapps")
+		if len(positionals) < len(cmd.required) || len(positionals) > len(cmd.required)+len(cmd.optional) {
+			return fmt.Errorf("wrong number of arguments\n%s", cmd.usage())
 		}
-		if _, err := io.WriteString(os.Stdout, skillMarkdown); err != nil {
-			return fmt.Errorf("print skill: %w", err)
-		}
-		return nil
-	case "delete":
-		args, err = parseFlags("tinyapps delete", args[1:])
-		if err != nil {
-			return err
-		}
-		if len(args) != 2 {
-			return fmt.Errorf("usage: tinyapps")
-		}
-		home, err := resolveHome()
-		if err != nil {
-			return err
-		}
-		kind, name := args[0], args[1]
-		if err := core.Delete(home, kind, name); err != nil {
-			return err
-		}
-		singular := "artifact"
-		if kind == core.KindApps {
-			singular = "app"
-		}
-		if _, err := fmt.Printf("deleted %s %s\n", singular, name); err != nil {
-			return fmt.Errorf("write output: %w", err)
-		}
-		return nil
-	default:
-		return fmt.Errorf("usage: tinyapps")
+		return cmd.run(positionals)
 	}
+	return fmt.Errorf("unknown command %q\n%s", args[0], rootUsage)
+}
+
+func printSkill(_ []string) error {
+	if _, err := io.WriteString(os.Stdout, skillMarkdown); err != nil {
+		return fmt.Errorf("print skill: %w", err)
+	}
+	return nil
+}
+
+func deletePage(args []string) error {
+	home, err := resolveHome()
+	if err != nil {
+		return err
+	}
+	kind, name := args[0], args[1]
+	if err := core.Delete(home, kind, name); err != nil {
+		return err
+	}
+	singular := "artifact"
+	if kind == core.KindApps {
+		singular = "app"
+	}
+	if _, err := fmt.Printf("deleted %s %s\n", singular, name); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	return nil
 }
 
 func serve(config Config) error {

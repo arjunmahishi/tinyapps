@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +46,7 @@ func TestLibraryDiscoversAndListsPages(t *testing.T) {
 	seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
 	seedPage(t, server, "artifacts", "career/eu/map", "<p>map</p>")
 	seedPage(t, server, "apps", "ignore-me/Bad_Name", "<p>bad</p>")
+	seedPage(t, server, "apps", "ignore-me/.", "<p>bad</p>")
 	seedPage(t, server, "apps", "ignore-me/frame", "<p>frame</p>")
 	seedPage(t, server, "artifacts", "data/secret", "<p>secret</p>")
 
@@ -70,6 +72,46 @@ func TestLibraryDiscoversAndListsPages(t *testing.T) {
 			}
 		}
 	}
+
+	server.Stop()
+	env := map[string]string{"TINYAPPS_HOME": server.Home, "TINYAPPS_PORT": "not-a-port"}
+	appRows := [][]string{
+		{"apps", "todo", filepath.Join(server.Home, "web", "apps", "todo.html")},
+		{"apps", "career/tracker", filepath.Join(server.Home, "web", "career", "apps", "tracker.html")},
+	}
+	artifactRows := [][]string{
+		{"artifacts", "report", filepath.Join(server.Home, "web", "artifacts", "report.html")},
+		{"artifacts", "career/eu/map", filepath.Join(server.Home, "web", "career", "eu", "artifacts", "map.html")},
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+		rows [][]string
+	}{
+		{"all", []string{"list"}, [][]string{appRows[0], artifactRows[0], appRows[1], artifactRows[1]}},
+		{"apps", []string{"list", "apps"}, appRows},
+		{"artifacts", []string{"list", "artifacts"}, artifactRows},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := runProcess(t, 5*time.Second, env, tt.args...)
+			if result.ExitCode != 0 || result.Stderr != "" {
+				t.Fatalf("list failed: %+v", result)
+			}
+			lines := strings.Split(strings.TrimSuffix(result.Stdout, "\n"), "\n")
+			if !slices.Equal(strings.Fields(lines[0]), []string{"KIND", "NAME", "FILE"}) || len(lines) != len(tt.rows)+1 {
+				t.Fatalf("unexpected list table: %q", result.Stdout)
+			}
+			for i, row := range tt.rows {
+				line := lines[i+1]
+				nameCol, fileCol := strings.Index(lines[0], "NAME"), strings.Index(lines[0], "FILE")
+				if len(line) < fileCol || strings.TrimSpace(line[:nameCol]) != row[0] ||
+					strings.TrimSpace(line[nameCol:fileCol]) != row[1] || line[fileCol:] != row[2] {
+					t.Errorf("row %d = %q, want aligned columns %q", i+1, line, row)
+				}
+			}
+		})
+	}
+	assertFailed(t, runProcess(t, 5*time.Second, env, "list", "pages"))
 }
 
 func TestLibraryEmptyState(t *testing.T) {
@@ -80,6 +122,15 @@ func TestLibraryEmptyState(t *testing.T) {
 	}
 	if strings.Contains(body, `id="folders"`) {
 		t.Errorf("empty library should have no folders section")
+	}
+
+	home := filepath.Join(t.TempDir(), "new-home")
+	result := runProcess(t, 5*time.Second, map[string]string{"TINYAPPS_HOME": home}, "list")
+	if result.ExitCode != 0 || result.Stderr != "" || result.Stdout != "KIND  NAME  FILE\n" {
+		t.Errorf("unexpected list for a missing home: %+v", result)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("list created configured home %s (stat error: %v)", home, err)
 	}
 }
 

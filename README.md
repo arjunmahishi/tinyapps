@@ -102,6 +102,15 @@ The host page also sends `frame-ancestors 'none'` so other sites cannot embed
 it, and `/api` checks `Origin` against `Host` so only the host page can relay
 SQL and blob requests.
 
+Run `tinyapps --help` to see the available commands, or
+`tinyapps <command> --help` for command usage. To list published pages and
+their absolute HTML file paths without starting the server:
+
+```bash
+tinyapps list
+tinyapps list apps                    # or artifacts
+```
+
 To permanently remove an item (including an app's SQLite database and stored
 blobs):
 
