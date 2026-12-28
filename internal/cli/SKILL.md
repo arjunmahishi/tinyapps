@@ -4,11 +4,11 @@ description: Create, update and delete single-file HTML apps (with a SQLite data
 ---
 # tinyapps
 
-Base URL: `<TINYAPPS_BASE_URL>`. If this is a placeholder, ask the user for the URL they open tinyapps at and replace it in this file.
+Base URL: `<TINYAPPS_BASE_URL>`. If this is a placeholder, ask the user for the URL they open tinyapps at and replace it in this file. Paths below assume the default data directory, `~/tinyapps`. If the service sets `TINYAPPS_HOME`, use that directory instead.
 
 - App (saves data): `~/tinyapps/web/apps/<name>.html` → `<base>/apps/<name>`
 - Artifact (static): `~/tinyapps/web/artifacts/<name>.html` → `<base>/artifacts/<name>`
-- Database: `~/tinyapps/data/<name>.sqlite`, apps only, never served. Write it directly with Python `sqlite3`.
+- Database: `~/tinyapps/data/<name>.sqlite`, apps only, never served. Read or write it directly with the `sqlite3` CLI.
 - Folders (optional, nestable; group apps and artifacts together):
   - `~/tinyapps/web/<folder>/apps/<name>.html` → `<base>/apps/<folder>/<name>` (DB: `~/tinyapps/web/<folder>/data/<name>.sqlite`)
   - `~/tinyapps/web/<folder>/artifacts/<name>.html` → `<base>/artifacts/<folder>/<name>`
