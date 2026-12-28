@@ -63,26 +63,6 @@ nested folders—for example, a `projects` folder:
 Artifacts are static pages: they run in a sandbox without the app data API and
 cannot call `/api`.
 
-## How it works
-
-![How tinyapps works](docs/how-it-works.png)
-*SQL request flow between the browser, the tinyapps server, and your agent.*
-
-- The browser loads a host page that runs your app's HTML in a sandboxed iframe.
-  The iframe's CSP blocks `fetch`/XHR requests (`connect-src 'none'`) and form
-  submissions (`form-action 'none'`); the app talks to the server through
-  `window.app`, which the host page relays over `postMessage`.
-- **SQLite**: `await app.sql(sql, params)` runs one statement against the app's
-  database. The server picks the database from the app name in the URL, never
-  from the request, blocks `ATTACH`/`DETACH`, and never serves `.sqlite` files
-  over HTTP. Your agent can also read and write the database directly with
-  `sqlite3` (WAL mode).
-- **Blob storage**: Apps can store, retrieve, and delete blobs.
-- **Permissions**: apps allow downloads and clipboard writes by default, and can
-  opt into opening external links in new tabs. See
-  [`internal/cli/SKILL.md`](internal/cli/SKILL.md)
-  for the full API, naming rules, and popup opt-in syntax.
-
 ## Configuration and CLI
 
 | Environment variable | Default | Purpose |
@@ -102,22 +82,35 @@ The host page also sends `frame-ancestors 'none'` so other sites cannot embed
 it, and `/api` checks `Origin` against `Host` so only the host page can relay
 SQL and blob requests.
 
-Run `tinyapps --help` to see the available commands, or
-`tinyapps <command> --help` for command usage. To list published pages and
-their absolute HTML file paths without starting the server:
+| Command | Purpose |
+| --- | --- |
+| `tinyapps` | Start the server |
+| `tinyapps skill` | Print the agent skill as Markdown |
+| `tinyapps list [apps\|artifacts]` | List published pages and their absolute HTML file paths, optionally filtered by type |
+| `tinyapps delete <apps\|artifacts> <name>` | Permanently delete a page and its data, including an app's SQLite database and stored blobs. Use `<folder>/<name>` for a nested page |
+| `tinyapps version` | Show the release tag or `dev`, plus the short commit hash and UTC commit date when available |
+| `tinyapps --help` | List available commands |
+| `tinyapps <command> --help` | Show usage for a command |
 
-```bash
-tinyapps list
-tinyapps list apps                    # or artifacts
-```
+## How it works
 
-To permanently remove an item (including an app's SQLite database and stored
-blobs):
+![How tinyapps works](docs/how-it-works.png)
+*SQL request flow between the browser, the tinyapps server, and your agent.*
 
-```bash
-tinyapps delete apps <name>            # or <folder>/<name>
-tinyapps delete artifacts <name>       # or <folder>/<name>
-```
+- The browser loads a host page that runs your app's HTML in a sandboxed iframe.
+  The iframe's CSP blocks `fetch`/XHR requests (`connect-src 'none'`) and form
+  submissions (`form-action 'none'`); the app talks to the server through
+  `window.app`, which the host page relays over `postMessage`.
+- **SQLite**: `await app.sql(sql, params)` runs one statement against the app's
+  database. The server picks the database from the app name in the URL, never
+  from the request, blocks `ATTACH`/`DETACH`, and never serves `.sqlite` files
+  over HTTP. Your agent can also read and write the database directly with
+  `sqlite3` (WAL mode).
+- **Blob storage**: Apps can store, retrieve, and delete blobs.
+- **Permissions**: apps allow downloads and clipboard writes by default, and can
+  opt into opening external links in new tabs. See
+  [`internal/cli/SKILL.md`](internal/cli/SKILL.md)
+  for the full API, naming rules, and popup opt-in syntax.
 
 ## How I use it
 

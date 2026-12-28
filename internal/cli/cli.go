@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/arjunmahishi/tinyapps/internal/core"
 	"github.com/arjunmahishi/tinyapps/internal/server"
@@ -32,6 +34,7 @@ var commands = []command{
 	{name: "skill", summary: "Print the tinyapps agent skill", run: printSkill},
 	{name: "delete", summary: "Permanently remove a page and its data", required: []string{"<apps|artifacts>", "<name>"}, run: deletePage},
 	{name: "list", summary: "List apps and artifacts with their file paths", optional: []string{"apps|artifacts"}, run: listPages},
+	{name: "version", summary: "Print the build version", run: printVersion},
 }
 
 func (cmd command) usage() string {
@@ -112,6 +115,39 @@ func Run(args []string) error {
 func printSkill(_ []string) error {
 	if _, err := io.WriteString(os.Stdout, skillMarkdown); err != nil {
 		return fmt.Errorf("print skill: %w", err)
+	}
+	return nil
+}
+
+func printVersion(_ []string) error {
+	version := "dev"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		var revision, timestamp string
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				revision = setting.Value
+			case "vcs.time":
+				timestamp = setting.Value
+			}
+		}
+		if len(revision) >= 12 && timestamp != "" {
+			committed, err := time.Parse(time.RFC3339, timestamp)
+			if err != nil {
+				return fmt.Errorf("parse build commit time: %w", err)
+			}
+			short := revision[:7]
+			date := committed.UTC().Format(time.DateOnly)
+			release := strings.TrimSuffix(info.Main.Version, "+dirty")
+			// Go's Git pseudo-versions end with the 12-character commit ID.
+			if strings.HasPrefix(release, "v") && !strings.HasSuffix(release, "-"+revision[:12]) {
+				version = release
+			}
+			version = fmt.Sprintf("%s (%s, %s)", version, short, date)
+		}
+	}
+	if _, err := fmt.Printf("tinyapps %s\n", version); err != nil {
+		return fmt.Errorf("print version: %w", err)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package testharness
 
 import (
+	"debug/buildinfo"
 	"fmt"
 	"net"
 	"os"
@@ -133,19 +134,41 @@ func assertFailed(t *testing.T, result ProcessResult) {
 	}
 }
 
-func TestCLIHelp(t *testing.T) {
+func TestCLIWithoutConfig(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	env := map[string]string{"TINYAPPS_HOME": home, "TINYAPPS_PORT": "not-a-port"}
+	info, err := buildinfo.ReadFile(binaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := make(map[string]string)
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	wantVersion := []string{"tinyapps dev\n"}
+	if revision, timestamp := settings["vcs.revision"], settings["vcs.time"]; revision != "" && timestamp != "" {
+		short := revision[:7]
+		date, _, _ := strings.Cut(timestamp, "T")
+		version := "dev"
+		moduleVersion := strings.TrimSuffix(info.Main.Version, "+dirty")
+		if strings.HasPrefix(moduleVersion, "v") && !strings.Contains(moduleVersion, revision[:12]) {
+			version = moduleVersion
+		}
+		wantVersion = []string{fmt.Sprintf("tinyapps %s (%s, %s)\n", version, short, date)}
+	}
 	for _, tt := range []struct {
 		name string
 		args []string
 		want []string
 		fail bool
 	}{
-		{"root help", []string{"--help"}, []string{"Usage: tinyapps [command]", "skill", "delete", "list"}, false},
+		{"root help", []string{"--help"}, []string{"Usage: tinyapps [command]", "skill", "delete", "list", "version"}, false},
 		{"skill help", []string{"skill", "-h"}, []string{"Usage: tinyapps skill"}, false},
 		{"delete help", []string{"delete", "--help"}, []string{"Usage: tinyapps delete <apps|artifacts> <name>"}, false},
 		{"list help", []string{"list", "--help"}, []string{"Usage: tinyapps list [apps|artifacts]"}, false},
+		{"version help", []string{"version", "--help"}, []string{"Usage: tinyapps version"}, false},
+		{"version", []string{"version"}, wantVersion, false},
+		{"version rejects arguments", []string{"version", "extra"}, []string{"Usage: tinyapps version"}, true},
 		{"unknown command", []string{"unknown"}, []string{`unknown command "unknown"`, "Usage: tinyapps [command]"}, true},
 		{"invalid arguments", []string{"delete", "apps"}, []string{"Usage: tinyapps delete <apps|artifacts> <name>"}, true},
 	} {
@@ -159,7 +182,7 @@ func TestCLIHelp(t *testing.T) {
 				}
 				output = result.Stderr
 			} else if result.ExitCode != 0 || result.Stderr != "" {
-				t.Fatalf("help failed: %+v", result)
+				t.Fatalf("command failed: %+v", result)
 			}
 			for _, want := range tt.want {
 				if !strings.Contains(output, want) {
@@ -169,7 +192,7 @@ func TestCLIHelp(t *testing.T) {
 		})
 	}
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
-		t.Errorf("help created configured home %s (stat error: %v)", home, err)
+		t.Errorf("command created configured home %s (stat error: %v)", home, err)
 	}
 }
 
