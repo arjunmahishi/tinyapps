@@ -16,3 +16,10 @@ test-browser:
 	python3 -m venv .venv-test
 	.venv-test/bin/pip install -q playwright
 	.venv-test/bin/python -m unittest test_browser
+
+# The same browser check against the Go executable.
+.PHONY: test-browser-go
+test-browser-go:
+	test -x .venv-test/bin/python || python3 -m venv .venv-test
+	.venv-test/bin/pip install -q playwright
+	TINYAPPS_BROWSER_PYTHON=$(CURDIR)/.venv-test/bin/python go test ./testharness -run TestBrowserSQL -v

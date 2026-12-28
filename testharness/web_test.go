@@ -2,11 +2,18 @@ package testharness
 
 import (
 	"bytes"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 func seedPage(t *testing.T, server *Server, kind, ref, body string) {
@@ -271,5 +278,366 @@ func assertHeaders(t *testing.T, response Response, csp string) {
 	}
 	if got := response.Header.Get("Content-Security-Policy"); got != csp {
 		t.Errorf("Content-Security-Policy = %q, want %q", got, csp)
+	}
+}
+
+func sqlPost(t *testing.T, server *Server, app, body string, headers map[string]string) Response {
+	t.Helper()
+	if headers == nil {
+		headers = map[string]string{
+			"Origin":       server.BaseURL,
+			"Content-Type": "application/json",
+		}
+	}
+	return server.Request(t, http.MethodPost, "/api/apps/"+app+"/sql", []byte(body), headers)
+}
+
+func sqlRows(t *testing.T, response Response) []map[string]any {
+	t.Helper()
+	if response.Status != 200 {
+		t.Fatalf("SQL request status = %d, body = %s", response.Status, response.Body)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(response.Body))
+	decoder.UseNumber()
+	var result struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := decoder.Decode(&result); err != nil {
+		t.Fatalf("decode SQL response %q: %v", response.Body, err)
+	}
+	if result.Rows == nil {
+		t.Fatalf("SQL response rows is null: %s", response.Body)
+	}
+	return result.Rows
+}
+
+func TestSQLRouteAndOriginPolicy(t *testing.T) {
+	server := launchServer(t, map[string]string{
+		"TINYAPPS_HOME":  filepath.Join(t.TempDir(), "home"),
+		"TINYAPPS_HOST":  "127.0.0.1",
+		"TINYAPPS_PORT":  strconv.Itoa(freePort(t)),
+		"TINYAPPS_HOSTS": "apps.example.com",
+	})
+	seedPage(t, server, "apps", "todo", "<p>todo</p>")
+	seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
+	seedPage(t, server, "artifacts", "report", "<p>report</p>")
+	port := strconv.Itoa(server.Port)
+
+	for _, app := range []string{"todo", "career/tracker"} {
+		rows := sqlRows(t, sqlPost(t, server, app, `{"sql":"SELECT 1 AS n"}`, nil))
+		if len(rows) != 1 || rows[0]["n"] != json.Number("1") {
+			t.Errorf("%s SELECT 1 rows = %#v", app, rows)
+		}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		host   string
+		origin string
+		want   int
+	}{
+		{"http proxy behind tls", "apps.example.com", "https://apps.example.com", 200},
+		{"public host with port", "apps.example.com:" + port, "http://apps.example.com:" + port, 200},
+		{"loopback http", "127.0.0.1:" + port, "http://127.0.0.1:" + port, 200},
+		{"loopback https", "127.0.0.1:" + port, "https://127.0.0.1:" + port, 200},
+		{"localhost case", "localhost:" + port, "https://LOCALHOST:" + port, 200},
+		{"missing origin", "127.0.0.1:" + port, "", 403},
+		{"null origin", "127.0.0.1:" + port, "null", 403},
+		{"wrong host", "127.0.0.1:" + port, "https://evil.example", 403},
+		{"wrong port", "127.0.0.1:" + port, "http://127.0.0.1:1", 403},
+		{"missing port", "127.0.0.1:" + port, "http://127.0.0.1", 403},
+		{"wrong scheme", "127.0.0.1:" + port, "ftp://127.0.0.1:" + port, 403},
+		{"origin with path", "127.0.0.1:" + port, "http://127.0.0.1:" + port + "/other", 403},
+		{"origin with trailing slash", "127.0.0.1:" + port, "http://127.0.0.1:" + port + "/", 403},
+		{"origin with userinfo", "127.0.0.1:" + port, "http://user@127.0.0.1:" + port, 403},
+		{"forwarded host does not override", "127.0.0.1:" + port, "https://evil.example", 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"sql":"SELECT 1 AS n"}`
+			if tt.want == 403 {
+				body = `{"sql":"CREATE TABLE blocked(x)"}`
+			}
+			headers := map[string]string{
+				"Host":              tt.host,
+				"Content-Type":      "application/json",
+				"X-Forwarded-Host":  "evil.example",
+				"X-Forwarded-Proto": "https",
+			}
+			if tt.origin != "" {
+				headers["Origin"] = tt.origin
+			}
+			response := sqlPost(t, server, "todo", body, headers)
+			if response.Status != tt.want {
+				t.Fatalf("status = %d, want %d, body = %s", response.Status, tt.want, response.Body)
+			}
+			if tt.want == 403 && !bytes.Contains(response.Body, []byte(`"forbidden origin"`)) {
+				t.Errorf("403 body = %s", response.Body)
+			}
+		})
+	}
+
+	rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"SELECT count(*) AS n FROM sqlite_master WHERE name = 'blocked'"}`, nil))
+	if rows[0]["n"] != json.Number("0") {
+		t.Error("forbidden origin executed a write")
+	}
+
+	for _, path := range []string{
+		"/api/apps/missing/sql", "/api/apps/Bad_Name/sql", "/api/apps/data/todo/sql",
+		"/api/apps/report/sql", "/api/apps/todo/blobs", "/api/apps/todo/sql/other",
+	} {
+		response := server.Request(t, http.MethodPost, path, []byte(`{"sql":"SELECT 1"}`), map[string]string{
+			"Origin": server.BaseURL, "Content-Type": "application/json",
+		})
+		if response.Status != 404 {
+			t.Errorf("POST %s = %d, want 404", path, response.Status)
+		}
+	}
+	if status := server.Request(t, http.MethodGet, "/api/apps/todo/sql", nil, map[string]string{"Origin": server.BaseURL}).Status; status != 405 {
+		t.Errorf("GET SQL endpoint = %d, want 405", status)
+	}
+}
+
+func TestSQLRequestValidationAndLimits(t *testing.T) {
+	server := startServer(t)
+	seedPage(t, server, "apps", "todo", "<p>todo</p>")
+
+	for _, tt := range []struct {
+		name    string
+		headers map[string]string
+		body    string
+		want    int
+		message string
+	}{
+		{"content type parameters", map[string]string{"Origin": server.BaseURL, "Content-Type": "application/json; charset=utf-8"}, `{"sql":"SELECT 1"}`, 200, ""},
+		{"wrong content type", map[string]string{"Origin": server.BaseURL, "Content-Type": "text/plain"}, `{"sql":"SELECT 1"}`, 415, "expected application/json"},
+		{"missing content type", map[string]string{"Origin": server.BaseURL}, `{"sql":"SELECT 1"}`, 415, "expected application/json"},
+		{"malformed JSON", nil, `{"sql":`, 400, "bad request:"},
+		{"empty body", nil, ``, 400, "bad request:"},
+		{"trailing JSON", nil, `{"sql":"SELECT 1"} {"sql":"SELECT 2"}`, 400, "bad request:"},
+		{"missing sql", nil, `{"params":[]}`, 400, "sql must be a string"},
+		{"null sql", nil, `{"sql":null}`, 400, "sql must be a string"},
+		{"numeric sql", nil, `{"sql":1}`, 400, "sql must be a string"},
+		{"null params", nil, `{"sql":"SELECT 1","params":null}`, 400, "params must be a list or object"},
+		{"string params", nil, `{"sql":"SELECT 1","params":"x"}`, 400, "params must be a list or object"},
+		{"nested list param", nil, `{"sql":"SELECT 1","params":[[1]]}`, 400, "scalar values"},
+		{"nested object param", nil, `{"sql":"SELECT 1","params":{"x":{"y":1}}}`, 400, "scalar values"},
+		{"integer overflow", nil, `{"sql":"SELECT ?","params":[999999999999999999999999]}`, 400, "out of range"},
+		{"float overflow", nil, `{"sql":"SELECT ?","params":[1e400]}`, 400, "out of range"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response := sqlPost(t, server, "todo", tt.body, tt.headers)
+			if response.Status != tt.want {
+				t.Fatalf("status = %d, want %d, body = %s", response.Status, tt.want, response.Body)
+			}
+			if tt.message != "" && !bytes.Contains(response.Body, []byte(tt.message)) {
+				t.Errorf("body = %s, want %q", response.Body, tt.message)
+			}
+		})
+	}
+
+	oversized := `{"sql":"SELECT 1","pad":"` + strings.Repeat("x", 1_000_000) + `"}`
+	if response := sqlPost(t, server, "todo", oversized, nil); response.Status != 413 {
+		t.Errorf("declared oversized body = %d %s, want 413", response.Status, response.Body)
+	}
+	// Give the request an unknown body length so it is sent chunked.
+	request, err := http.NewRequest(http.MethodPost, server.BaseURL+"/api/apps/todo/sql", io.NopCloser(struct{ io.Reader }{bytes.NewReader([]byte(oversized))}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Origin", server.BaseURL)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 413 || !bytes.Contains(body, []byte("request too large")) {
+		t.Errorf("chunked oversized body = %d %s, want 413", response.StatusCode, body)
+	}
+
+	multi := sqlPost(t, server, "todo", `{"sql":"CREATE TABLE should_not_exist(x); INSERT INTO should_not_exist VALUES(1)"}`, nil)
+	if multi.Status != 400 || !bytes.Contains(multi.Body, []byte("You can only execute one statement at a time.")) {
+		t.Fatalf("multiple statements = %d %s", multi.Status, multi.Body)
+	}
+	rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"SELECT count(*) AS n FROM sqlite_master WHERE name = 'should_not_exist'"}`, nil))
+	if rows[0]["n"] != json.Number("0") {
+		t.Error("multiple statement request created a table")
+	}
+	nul := sqlPost(t, server, "todo", `{"sql":"SELECT 1\u0000; SELECT 2"}`, nil)
+	if nul.Status != 400 || !bytes.Contains(nul.Body, []byte("null character")) {
+		t.Errorf("NUL query = %d %s", nul.Status, nul.Body)
+	}
+	syntax := sqlPost(t, server, "todo", `{"sql":"SELECT FROM"}`, nil)
+	if syntax.Status != 400 || bytes.Contains(syntax.Body, []byte(`"rows"`)) {
+		t.Errorf("syntax error = %d %s", syntax.Status, syntax.Body)
+	}
+	for _, statement := range []string{
+		"ATTACH DATABASE ':memory:' AS other", "DETACH DATABASE main",
+	} {
+		response := sqlPost(t, server, "todo", `{"sql":`+strconv.Quote(statement)+`}`, nil)
+		if response.Status != 400 || !bytes.Contains(response.Body, []byte("not authorized")) {
+			t.Errorf("%s = %d %s, want 400 not authorized", statement, response.Status, response.Body)
+		}
+	}
+}
+
+func TestSQLParamsResultsAndPersistence(t *testing.T) {
+	server := startServer(t)
+	seedPage(t, server, "apps", "todo", "<p>todo</p>")
+	seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
+
+	rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"PRAGMA journal_mode"}`, nil))
+	if len(rows) != 1 || rows[0]["journal_mode"] != "wal" {
+		t.Errorf("journal_mode = %#v, want wal", rows)
+	}
+	sqlRows(t, sqlPost(t, server, "todo", `{"sql":"CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT, amount REAL, data BLOB, optional TEXT)"}`, nil))
+
+	rows = sqlRows(t, sqlPost(t, server, "todo",
+		`{"sql":"INSERT INTO items VALUES (?, ?, ?, x'00FF', ?) RETURNING id, label, amount, data, optional","params":[9007199254740993,"alpha",1.25,null]}`, nil))
+	if len(rows) != 1 || rows[0]["id"] != json.Number("9007199254740993") || rows[0]["label"] != "alpha" ||
+		rows[0]["amount"] != json.Number("1.25") || rows[0]["data"] != "00ff" || rows[0]["optional"] != nil {
+		t.Errorf("positional RETURNING row = %#v", rows)
+	}
+	rows = sqlRows(t, sqlPost(t, server, "todo",
+		`{"sql":"INSERT INTO items (id, label, amount, data, optional) VALUES (:id, :label, :amount, NULL, :optional) RETURNING id, label","params":{"id":2,"label":"beta","amount":-0.5,"optional":"yes"}}`, nil))
+	if len(rows) != 1 || rows[0]["id"] != json.Number("2") || rows[0]["label"] != "beta" {
+		t.Errorf("named RETURNING row = %#v", rows)
+	}
+
+	rows = sqlRows(t, sqlPost(t, server, "todo",
+		`{"sql":"SELECT id, label, amount, data, optional FROM items ORDER BY id"}`, nil))
+	if len(rows) != 2 {
+		t.Fatalf("select rows = %#v, want 2", rows)
+	}
+	if rows[0]["id"] != json.Number("2") || rows[0]["label"] != "beta" ||
+		rows[0]["amount"] != json.Number("-0.5") || rows[0]["data"] != nil || rows[0]["optional"] != "yes" {
+		t.Errorf("first row = %#v", rows[0])
+	}
+	if rows[1]["id"] != json.Number("9007199254740993") || rows[1]["amount"] != json.Number("1.25") ||
+		rows[1]["data"] != "00ff" || rows[1]["optional"] != nil {
+		t.Errorf("second row = %#v", rows[1])
+	}
+	if rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"SELECT $value AS v","params":{"value":"dollar"}}`, nil)); len(rows) != 1 || rows[0]["v"] != "dollar" {
+		t.Errorf("dollar named param row = %#v", rows)
+	}
+	if rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"SELECT id FROM items WHERE id = -1"}`, nil)); len(rows) != 0 {
+		t.Errorf("empty select rows = %#v", rows)
+	}
+	if rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"UPDATE items SET label = ? WHERE id = ?","params":["updated",2]}`, nil)); len(rows) != 0 {
+		t.Errorf("write without RETURNING rows = %#v", rows)
+	}
+	if rows := sqlRows(t, sqlPost(t, server, "todo", `{"sql":"SELECT label FROM items WHERE id = ?","params":[2]}`, nil)); len(rows) != 1 || rows[0]["label"] != "updated" {
+		t.Errorf("updated row = %#v", rows)
+	}
+
+	database, err := sql.Open("sqlite", filepath.Join(server.Home, "data", "todo.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var count int
+	if err := database.QueryRow("SELECT count(*) FROM items").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Errorf("persisted row count = %d, want 2", count)
+	}
+	var mode string
+	if err := database.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		t.Errorf("persisted journal_mode = %q, want wal", mode)
+	}
+
+	sqlRows(t, sqlPost(t, server, "career/tracker", `{"sql":"CREATE TABLE notes(body TEXT)"}`, nil))
+	response := sqlPost(t, server, "career/tracker", `{"sql":"INSERT INTO notes VALUES (?) RETURNING body","params":["nested"]}`, nil)
+	if rows := sqlRows(t, response); len(rows) != 1 || rows[0]["body"] != "nested" {
+		t.Errorf("nested app row = %#v", rows)
+	}
+	nested, err := sql.Open("sqlite", filepath.Join(server.Home, "web", "career", "data", "tracker.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nested.Close()
+	var body string
+	if err := nested.QueryRow("SELECT body FROM notes").Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body != "nested" {
+		t.Errorf("nested persisted body = %q, want nested", body)
+	}
+}
+
+func TestBrowserSQL(t *testing.T) {
+	python := os.Getenv("TINYAPPS_BROWSER_PYTHON")
+	if python == "" {
+		t.Skip("set TINYAPPS_BROWSER_PYTHON (or run make test-browser-go) to run the browser check")
+	}
+	server := startServer(t)
+	seedPage(t, server, "apps", "sqlapp", `<!doctype html>
+<meta charset="utf-8">
+<output id="out">pending</output>
+<script>
+const out = document.querySelector("#out");
+(async () => {
+  try {
+    await app.sql("CREATE TABLE notes(body TEXT)");
+    await app.sql("INSERT INTO notes VALUES (?)", ["hello from browser"]);
+    const rows = await app.sql("SELECT body, ? AS echo FROM notes ORDER BY rowid DESC LIMIT 1", [42]);
+    out.textContent = JSON.stringify(rows);
+  } catch (err) {
+    out.textContent = "error: " + err.message;
+  }
+})();
+</script>`)
+
+	const script = `
+import json
+import sys
+from playwright.sync_api import expect, sync_playwright
+
+with sync_playwright() as p, p.chromium.launch(channel="chrome") as browser:
+    page = browser.new_page()
+    log = []
+    page.on("console", lambda m: log.append(f"console {m.type}: {m.text}"))
+    page.on("pageerror", lambda e: log.append(f"page error: {e}"))
+    page.on("requestfailed", lambda r: log.append(f"request failed: {r.url} {r.failure}"))
+    page.goto(sys.argv[1] + "/apps/sqlapp")
+    frame = page.frame_locator("iframe")
+    out = frame.locator("#out")
+    try:
+        expect(out).not_to_have_text("pending", timeout=5000)
+    except AssertionError:
+        raise AssertionError(f"app output: {out.text_content()!r}\n" + "\n".join(log))
+    text = out.text_content()
+    try:
+        result = json.loads(text)
+    except ValueError:
+        raise AssertionError(f"app output: {text!r}\n" + "\n".join(log))
+    expected = [{"body": "hello from browser", "echo": 42}]
+    if result != expected:
+        raise AssertionError(f"SQL result = {result!r}, want {expected!r}\n" + "\n".join(log))
+`
+	command := exec.Command(python, "-c", script, server.BaseURL)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("browser check failed: %v\n%s", err, output)
+	}
+
+	database, err := sql.Open("sqlite", filepath.Join(server.Home, "data", "sqlapp.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var body string
+	if err := database.QueryRow("SELECT body FROM notes").Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body != "hello from browser" {
+		t.Errorf("browser write persisted body = %q", body)
 	}
 }

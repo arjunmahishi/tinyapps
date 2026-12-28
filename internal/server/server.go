@@ -58,6 +58,7 @@ func New(home string, hosts []string) (*Server, error) {
 	s.mux.HandleFunc("GET /artifacts", s.serveLibrary)
 	s.mux.HandleFunc("GET /artifacts/{ref...}", s.serveArtifact)
 	s.mux.HandleFunc("GET /apps/{ref...}", s.serveApp)
+	s.mux.HandleFunc("/api/apps/{ref...}", s.serveAPI)
 	return s, nil
 }
 
@@ -111,7 +112,15 @@ func writePage(w http.ResponseWriter, status int, body []byte, csp string) {
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, message string) {
-	body, _ := json.Marshal(map[string]string{"error": message})
+	s.writeJSONValue(w, status, map[string]string{"error": message})
+}
+
+func (s *Server) writeJSONValue(w http.ResponseWriter, status int, value any) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		s.writeServerError(w, err)
+		return
+	}
 	header := w.Header()
 	header.Set("Content-Type", "application/json")
 	header.Set("Cache-Control", "no-store")
