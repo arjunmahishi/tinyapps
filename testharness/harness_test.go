@@ -237,9 +237,9 @@ type ProcessResult struct {
 	Stderr   string
 }
 
-func runProcess(t *testing.T, timeout time.Duration, overrides map[string]string) ProcessResult {
+func runProcess(t *testing.T, timeout time.Duration, overrides map[string]string, args ...string) ProcessResult {
 	t.Helper()
-	cmd := exec.Command(binaryPath)
+	cmd := exec.Command(binaryPath, args...)
 	cmd.Env = cleanEnv(overrides)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

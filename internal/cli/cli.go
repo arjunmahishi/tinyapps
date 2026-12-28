@@ -1,7 +1,10 @@
 package cli
 
 import (
+	_ "embed"
+	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -12,16 +15,72 @@ import (
 	"github.com/arjunmahishi/tinyapps/internal/server"
 )
 
+//go:embed SKILL.md
+var skillMarkdown string
+
+func parseFlags(name string, args []string) ([]string, error) {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	if err := flags.Parse(args); err != nil {
+		return nil, err
+	}
+	return flags.Args(), nil
+}
+
 // Run executes the tinyapps command-line entry point.
 func Run(args []string) error {
-	config, err := LoadConfig()
+	args, err := parseFlags("tinyapps", args)
 	if err != nil {
 		return err
 	}
-	if len(args) > 0 {
+	if len(args) == 0 {
+		config, err := LoadConfig()
+		if err != nil {
+			return err
+		}
+		return serve(config)
+	}
+
+	switch args[0] {
+	case "skill":
+		args, err = parseFlags("tinyapps skill", args[1:])
+		if err != nil {
+			return err
+		}
+		if len(args) != 0 {
+			return fmt.Errorf("usage: tinyapps")
+		}
+		if _, err := io.WriteString(os.Stdout, skillMarkdown); err != nil {
+			return fmt.Errorf("print skill: %w", err)
+		}
+		return nil
+	case "delete":
+		args, err = parseFlags("tinyapps delete", args[1:])
+		if err != nil {
+			return err
+		}
+		if len(args) != 2 {
+			return fmt.Errorf("usage: tinyapps")
+		}
+		home, err := resolveHome()
+		if err != nil {
+			return err
+		}
+		kind, name := args[0], args[1]
+		if err := core.Delete(home, kind, name); err != nil {
+			return err
+		}
+		singular := "artifact"
+		if kind == core.KindApps {
+			singular = "app"
+		}
+		if _, err := fmt.Printf("deleted %s %s\n", singular, name); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+		return nil
+	default:
 		return fmt.Errorf("usage: tinyapps")
 	}
-	return serve(config)
 }
 
 func serve(config Config) error {

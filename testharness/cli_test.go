@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -128,5 +129,341 @@ func assertFailed(t *testing.T, result ProcessResult) {
 	}
 	if result.Stderr == "" {
 		t.Errorf("expected an error on stderr\nstdout: %s", result.Stdout)
+	}
+}
+
+func TestSkillPrintsEmbeddedMarkdown(t *testing.T) {
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate integration test directory")
+	}
+	expected, err := os.ReadFile(filepath.Join(filepath.Dir(currentFile), "..", "internal", "cli", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(t.TempDir(), "home")
+	result := runProcess(t, 5*time.Second, map[string]string{
+		"TINYAPPS_HOME": home,
+		"TINYAPPS_PORT": "not-a-port",
+	}, "skill")
+	if result.ExitCode != 0 {
+		t.Fatalf("skill exited %d\nstdout: %s\nstderr: %s", result.ExitCode, result.Stdout, result.Stderr)
+	}
+	if result.Stdout != string(expected) {
+		t.Errorf("skill output differs from SKILL.md\nstdout: %q\nwant: %q", result.Stdout, expected)
+	}
+	if result.Stderr != "" {
+		t.Errorf("skill stderr = %q, want empty", result.Stderr)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("skill created configured home %s (stat error: %v)", home, err)
+	}
+	result = runProcess(t, 5*time.Second, map[string]string{
+		"TINYAPPS_HOME": home,
+	}, "skill", "extra")
+	assertFailed(t, result)
+}
+
+func TestDeleteAppRemovesDataAndPreservesNeighbors(t *testing.T) {
+	tests := []struct {
+		name      string
+		ref       string
+		page      string
+		db        string
+		blobs     string
+		seedData  bool
+		neighbors []string
+	}{
+		{
+			name:      "root app",
+			ref:       "todo",
+			page:      "web/apps/todo.html",
+			db:        "data/todo.sqlite",
+			blobs:     "data/todo/blobs",
+			seedData:  true,
+			neighbors: []string{"web/apps/keep.html", "data/keep.sqlite", "data/keep/blobs/keep"},
+		},
+		{
+			name:      "nested app",
+			ref:       "work/todo",
+			page:      "web/work/apps/todo.html",
+			db:        "web/work/data/todo.sqlite",
+			blobs:     "web/work/data/todo/blobs",
+			seedData:  true,
+			neighbors: []string{"web/work/apps/keep.html", "web/work/data/keep.sqlite"},
+		},
+		{
+			name:      "app without data",
+			ref:       "todo",
+			page:      "web/apps/todo.html",
+			db:        "data/todo.sqlite",
+			blobs:     "data/todo/blobs",
+			neighbors: []string{"web/apps/keep.html"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "home")
+			write := func(relative, content string) {
+				t.Helper()
+				path := filepath.Join(home, relative)
+				if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tt.page, "<p>todo</p>")
+			if tt.seedData {
+				write(tt.db, "database")
+				write(tt.db+"-wal", "wal")
+				write(tt.db+"-shm", "shm")
+				write(filepath.Join(tt.blobs, "hash"), "blob")
+				write(filepath.Join(tt.blobs, "hash.type"), "text/plain")
+			}
+			for _, neighbor := range tt.neighbors {
+				write(neighbor, "keep:"+neighbor)
+			}
+
+			result := runProcess(t, 5*time.Second, map[string]string{
+				"TINYAPPS_HOME": home,
+				"TINYAPPS_PORT": "not-a-port",
+			}, "delete", "apps", tt.ref)
+			if result.ExitCode != 0 {
+				t.Fatalf("delete exited %d\nstdout: %s\nstderr: %s", result.ExitCode, result.Stdout, result.Stderr)
+			}
+			if result.Stdout != "deleted app "+tt.ref+"\n" || result.Stderr != "" {
+				t.Errorf("delete output stdout = %q stderr = %q", result.Stdout, result.Stderr)
+			}
+
+			removed := []string{tt.page, tt.db, tt.db + "-wal", tt.db + "-shm", tt.blobs}
+			for _, relative := range removed {
+				if _, err := os.Lstat(filepath.Join(home, relative)); !os.IsNotExist(err) {
+					t.Errorf("%s still exists (stat error: %v)", relative, err)
+				}
+			}
+			if tt.seedData {
+				dataDir := filepath.Join(home, filepath.Dir(tt.blobs))
+				info, err := os.Stat(dataDir)
+				if err != nil || !info.IsDir() {
+					t.Errorf("enclosing data directory %s missing after delete (err: %v)", dataDir, err)
+				}
+			}
+			for _, neighbor := range tt.neighbors {
+				data, err := os.ReadFile(filepath.Join(home, neighbor))
+				if err != nil {
+					t.Errorf("neighbor %s missing: %v", neighbor, err)
+				} else if string(data) != "keep:"+neighbor {
+					t.Errorf("neighbor %s changed to %q", neighbor, data)
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteArtifactPreservesAppData(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	write := func(relative, content string) {
+		t.Helper()
+		path := filepath.Join(home, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("web/work/artifacts/report.html", "<p>report</p>")
+	write("web/work/apps/report.html", "<p>app</p>")
+	write("web/work/data/report.sqlite", "database")
+	write("web/work/data/report/blobs/hash", "blob")
+
+	result := runProcess(t, 5*time.Second, map[string]string{
+		"TINYAPPS_HOME": home,
+	}, "delete", "artifacts", "work/report")
+	if result.ExitCode != 0 {
+		t.Fatalf("delete exited %d\nstdout: %s\nstderr: %s", result.ExitCode, result.Stdout, result.Stderr)
+	}
+	if result.Stdout != "deleted artifact work/report\n" || result.Stderr != "" {
+		t.Errorf("delete output stdout = %q stderr = %q", result.Stdout, result.Stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "web/work/artifacts/report.html")); !os.IsNotExist(err) {
+		t.Errorf("artifact page still exists (stat error: %v)", err)
+	}
+	for relative, want := range map[string]string{
+		"web/work/apps/report.html":       "<p>app</p>",
+		"web/work/data/report.sqlite":     "database",
+		"web/work/data/report/blobs/hash": "blob",
+	} {
+		data, err := os.ReadFile(filepath.Join(home, relative))
+		if err != nil {
+			t.Errorf("app file %s missing: %v", relative, err)
+		} else if string(data) != want {
+			t.Errorf("app file %s changed to %q", relative, data)
+		}
+	}
+}
+
+func TestDeleteRejectsInvalidAndMissingTargets(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		seedPage bool
+	}{
+		{"invalid kind", []string{"delete", "pages", "todo"}, true},
+		{"invalid name", []string{"delete", "apps", "../todo"}, true},
+		{"missing page with orphan data", []string{"delete", "apps", "todo"}, false},
+		{"too few arguments", []string{"delete", "apps"}, true},
+		{"too many arguments", []string{"delete", "apps", "todo", "extra"}, true},
+		{"unknown flag", []string{"delete", "-x", "apps", "todo"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "home")
+			write := func(relative, content string) {
+				t.Helper()
+				path := filepath.Join(home, relative)
+				if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.seedPage {
+				write("web/apps/todo.html", "<p>todo</p>")
+			}
+			write("data/todo.sqlite", "database")
+			write("data/todo/blobs/hash", "blob")
+
+			result := runProcess(t, 5*time.Second, map[string]string{
+				"TINYAPPS_HOME": home,
+			}, tt.args...)
+			assertFailed(t, result)
+			if result.Stdout != "" {
+				t.Errorf("stdout = %q, want empty", result.Stdout)
+			}
+			if tt.seedPage {
+				if data, err := os.ReadFile(filepath.Join(home, "web/apps/todo.html")); err != nil || string(data) != "<p>todo</p>" {
+					t.Errorf("page not preserved: data = %q, err = %v", data, err)
+				}
+			}
+			for relative, want := range map[string]string{
+				"data/todo.sqlite":     "database",
+				"data/todo/blobs/hash": "blob",
+			} {
+				data, err := os.ReadFile(filepath.Join(home, relative))
+				if err != nil {
+					t.Errorf("%s missing: %v", relative, err)
+				} else if string(data) != want {
+					t.Errorf("%s changed to %q", relative, data)
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteFailureKeepsPageAndRetrySucceeds(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	write := func(relative, content string) {
+		t.Helper()
+		path := filepath.Join(home, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("web/apps/todo.html", "<p>todo</p>")
+	write("data/todo/blobs/hash", "blob")
+	blockedDB := filepath.Join(home, "data", "todo.sqlite")
+	write("data/todo.sqlite/keep", "blocker")
+
+	result := runProcess(t, 5*time.Second, map[string]string{
+		"TINYAPPS_HOME": home,
+	}, "delete", "apps", "todo")
+	assertFailed(t, result)
+	if result.Stdout != "" {
+		t.Errorf("failed delete stdout = %q, want empty", result.Stdout)
+	}
+	if _, err := os.Stat(filepath.Join(home, "web/apps/todo.html")); err != nil {
+		t.Errorf("page removed despite failure: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "data/todo/blobs/hash")); err != nil || string(data) != "blob" {
+		t.Errorf("blob changed after failed delete: data = %q, err = %v", data, err)
+	}
+
+	if err := os.RemoveAll(blockedDB); err != nil {
+		t.Fatal(err)
+	}
+	result = runProcess(t, 5*time.Second, map[string]string{
+		"TINYAPPS_HOME": home,
+	}, "delete", "apps", "todo")
+	if result.ExitCode != 0 {
+		t.Fatalf("retry exited %d\nstdout: %s\nstderr: %s", result.ExitCode, result.Stdout, result.Stderr)
+	}
+	if result.Stdout != "deleted app todo\n" {
+		t.Errorf("retry stdout = %q, want deleted app todo", result.Stdout)
+	}
+	for _, relative := range []string{"web/apps/todo.html", "data/todo.sqlite", "data/todo/blobs"} {
+		if _, err := os.Lstat(filepath.Join(home, relative)); !os.IsNotExist(err) {
+			t.Errorf("%s still exists after retry (stat error: %v)", relative, err)
+		}
+	}
+}
+
+func TestDeleteRejectsSymlinkedParentEscape(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	outside := filepath.Join(base, "outside", "web", "work")
+	for relative, content := range map[string]string{
+		"apps/todo.html":       "<p>todo</p>",
+		"data/todo.sqlite":     "database",
+		"data/todo/blobs/hash": "blob",
+	} {
+		path := filepath.Join(outside, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	webDir := filepath.Join(home, "web")
+	if err := os.MkdirAll(webDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(webDir, "work")
+	target, err := filepath.Rel(webDir, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	result := runProcess(t, 5*time.Second, map[string]string{
+		"TINYAPPS_HOME": home,
+	}, "delete", "apps", "work/todo")
+	assertFailed(t, result)
+	if result.Stdout != "" {
+		t.Errorf("stdout = %q, want empty", result.Stdout)
+	}
+	for relative, want := range map[string]string{
+		"apps/todo.html":       "<p>todo</p>",
+		"data/todo.sqlite":     "database",
+		"data/todo/blobs/hash": "blob",
+	} {
+		data, err := os.ReadFile(filepath.Join(outside, relative))
+		if err != nil {
+			t.Errorf("outside file %s missing: %v", relative, err)
+		} else if string(data) != want {
+			t.Errorf("outside file %s changed to %q", relative, data)
+		}
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("parent symlink changed: info = %v, err = %v", info, err)
 	}
 }

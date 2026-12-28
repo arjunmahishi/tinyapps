@@ -16,17 +16,23 @@ type Config struct {
 	Hosts []string
 }
 
-// LoadConfig reads the tinyapps environment settings and applies defaults.
-func LoadConfig() (Config, error) {
+func resolveHome() (string, error) {
 	home, ok := os.LookupEnv("TINYAPPS_HOME")
 	if !ok {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
-			return Config{}, fmt.Errorf("determine home directory: %w", err)
+			return "", fmt.Errorf("determine home directory: %w", err)
 		}
-		home = filepath.Join(userHome, "tinyapps")
-	} else {
-		home = filepath.Clean(home)
+		return filepath.Join(userHome, "tinyapps"), nil
+	}
+	return filepath.Clean(home), nil
+}
+
+// LoadConfig reads the tinyapps environment settings and applies defaults.
+func LoadConfig() (Config, error) {
+	home, err := resolveHome()
+	if err != nil {
+		return Config{}, err
 	}
 
 	portText, ok := os.LookupEnv("TINYAPPS_PORT")
