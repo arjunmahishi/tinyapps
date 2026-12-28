@@ -1,0 +1,1739 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinyapps: Tools that outlive the chat</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+  :root {
+    --bg: #080a0e;
+    --bg-elevated: #0e1117;
+    --surface: #131720;
+    --surface-2: #181d28;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #f3f5f8;
+    --text-soft: #9aa4b5;
+    --text-dim: #646e82;
+    --accent: #34d399;
+    --accent-soft: rgba(52, 211, 153, 0.14);
+    --blue: #60a5fa;
+    --blue-soft: rgba(96, 165, 250, 0.12);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.12);
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    color-scheme: dark;
+    scrollbar-color: var(--text-dim) var(--bg-elevated);
+  }
+
+  html, body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(900px 520px at 72% 22%, rgba(52, 211, 153, 0.085), transparent 65%),
+      radial-gradient(700px 440px at 20% 18%, rgba(96, 165, 250, 0.06), transparent 65%),
+      radial-gradient(1200px 600px at 50% -10%, rgba(255, 255, 255, 0.035), transparent 60%);
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    width: min(100% - 48px, 1140px);
+    margin: 0 auto;
+  }
+
+  /* Nav */
+  nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24px 0;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    flex: none;
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    font-size: 14px;
+    color: var(--text-soft);
+  }
+
+  .nav-links a {
+    color: inherit;
+    text-decoration: none;
+    transition: color 0.15s ease;
+  }
+
+  .nav-links a:hover { color: var(--text); }
+
+  .nav-cta {
+    padding: 8px 15px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--text) !important;
+    font-weight: 500;
+  }
+
+  .nav-cta:hover {
+    background: rgba(255, 255, 255, 0.13);
+  }
+
+  /* Hero */
+  .hero {
+    padding: 24px 0 48px;
+  }
+
+  .hero-copy {
+    max-width: 960px;
+    margin: 0 auto;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(32px, 5.1vw, 64px);
+    font-weight: 650;
+    line-height: 1.06;
+    letter-spacing: -0.04em;
+    white-space: nowrap;
+    background: linear-gradient(180deg, #ffffff 35%, #a8b3c6 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .subhead {
+    margin: 16px auto 0;
+    max-width: 610px;
+    font-size: clamp(16px, 1.9vw, 18.5px);
+    line-height: 1.54;
+    color: var(--text-soft);
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
+
+  .actions {
+    margin-top: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 22px;
+    border-radius: 999px;
+    font-size: 14.5px;
+    font-weight: 550;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .btn-primary {
+    background: #f3f5f8;
+    color: #080a0e;
+  }
+
+  .btn-primary:hover {
+    background: #ffffff;
+    transform: translateY(-1px);
+  }
+
+  .btn-secondary {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.08);
+    transform: translateY(-1px);
+  }
+
+  /* Hero Visual Stage */
+  .stage-shell {
+    margin-top: 34px;
+    position: relative;
+  }
+
+  .stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) 56px minmax(0, 1.28fr);
+    align-items: start;
+    border-radius: 24px;
+    background: linear-gradient(115deg, rgba(16, 20, 28, 0.55) 0%, rgba(12, 16, 23, 0.85) 50%, rgba(16, 22, 31, 0.92) 100%);
+    border: 1px solid var(--border);
+    padding: 31px 32px;
+    overflow: hidden;
+    box-shadow: 0 40px 100px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Stack the chats so the longest one reserves space at each width. */
+  .chat-scenes {
+    display: grid;
+  }
+
+  .chat-scene {
+    grid-area: 1 / 1;
+    visibility: hidden;
+  }
+
+  .chat-scene.active {
+    visibility: visible;
+  }
+
+  .bridge-col {
+    position: relative;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .bridge-col::before {
+    content: "";
+    position: absolute;
+    top: 8%;
+    bottom: 8%;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.08) 28%, rgba(52, 211, 153, 0.28) 50%, rgba(255, 255, 255, 0.08) 72%, transparent);
+  }
+
+  .bridge-beam {
+    position: relative;
+    width: 100%;
+    height: 2px;
+    background: linear-gradient(90deg, rgba(52, 211, 153, 0.08), rgba(52, 211, 153, 0.85));
+  }
+
+  .bridge-beam::after {
+    content: "";
+    position: absolute;
+    right: -3px;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    transform: translateY(-50%);
+    background: var(--accent);
+    box-shadow: 0 0 18px 4px rgba(52, 211, 153, 0.65);
+  }
+
+  .tool-col {
+    position: relative;
+    z-index: 3;
+  }
+
+  .phase-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--text-dim);
+    margin-bottom: 16px;
+  }
+
+  .phase-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-dim);
+  }
+
+  .chat-stream {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.68) 38%, rgba(0, 0, 0, 0.94) 78%, rgba(0, 0, 0, 0.4) 100%);
+    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.68) 38%, rgba(0, 0, 0, 0.94) 78%, rgba(0, 0, 0, 0.4) 100%);
+  }
+
+  .bubble {
+    padding: 12px 15px;
+    border-radius: 14px;
+    font-size: 13.5px;
+    line-height: 1.48;
+    width: 100%;
+  }
+
+  .bubble.user {
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    color: rgba(235, 240, 248, 0.74);
+  }
+
+  .bubble.user.faded {
+    font-size: 13px;
+    color: rgba(235, 240, 248, 0.46);
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .bubble.agent {
+    background: rgba(52, 211, 153, 0.055);
+    border: 1px solid rgba(52, 211, 153, 0.14);
+    color: rgba(220, 246, 236, 0.8);
+  }
+
+  .bubble .speaker {
+    display: block;
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 4px;
+  }
+
+  .bubble.agent .speaker {
+    color: rgba(52, 211, 153, 0.72);
+  }
+
+  .chat-footer {
+    margin-top: 14px;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  .tool-card {
+    height: 404px;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(180deg, #161b26 0%, #11151e 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 18px;
+    box-shadow:
+      0 24px 60px rgba(0, 0, 0, 0.6),
+      0 0 0 1px rgba(52, 211, 153, 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+
+  .tool-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .tool-title-group {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+
+  .tool-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 15px;
+  }
+
+  .tool-title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .tool-sub {
+    font-size: 12px;
+    color: var(--text-soft);
+    margin-top: 1px;
+  }
+
+  .tool-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    overflow: auto;
+    padding: 18px 20px 20px;
+  }
+
+  .tool-body:focus-visible { outline-offset: -2px; }
+
+  /* Audio scene */
+  .player-now {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 13px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+
+  .player-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .play-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: var(--accent);
+    color: #07110d;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex: none;
+    font-size: 13px;
+    font-weight: 700;
+    transition: transform 0.12s ease;
+  }
+
+  .play-btn:hover { transform: scale(1.06); }
+
+  .track-meta { flex: 1; min-width: 0; }
+  .track-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .track-tag { font-size: 12px; color: var(--text-soft); margin-top: 2px; }
+  .track-time { font-family: var(--mono); font-size: 11.5px; color: var(--text-soft); white-space: nowrap; }
+
+  .waveform {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 36px;
+    cursor: pointer;
+  }
+
+  .bar {
+    flex: 1;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.14);
+    transition: background 0.15s ease;
+  }
+
+  .bar.played { background: var(--accent); }
+
+  .note-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .note-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    font-size: 13px;
+  }
+
+  .note-stamp {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    background: rgba(52, 211, 153, 0.1);
+    padding: 3px 7px;
+    border-radius: 6px;
+    flex: none;
+  }
+
+  .note-text { flex: 1; color: #dbe2ee; }
+  .note-who { font-size: 11px; color: var(--text-dim); }
+
+  /* Kanban scene */
+  .kanban {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .k-col {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    padding: 10px;
+  }
+
+  .k-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-soft);
+    margin-bottom: 10px;
+  }
+
+  .k-card {
+    background: #1a202d;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
+    padding: 10px;
+    margin-bottom: 8px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+
+  .k-card:hover {
+    border-color: rgba(52, 211, 153, 0.45);
+    transform: translateY(-1px);
+  }
+
+  .k-card:last-child { margin-bottom: 0; }
+
+  .k-meta {
+    margin-top: 7px;
+    font-size: 10.5px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .k-badge {
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    background: rgba(96, 165, 250, 0.14);
+    color: #93c5fd;
+  }
+
+  .k-badge.done {
+    background: rgba(52, 211, 153, 0.14);
+    color: #6ee7b7;
+  }
+
+  /* Photo scene */
+  .photo-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .photo-tile {
+    aspect-ratio: 4 / 3;
+    border-radius: 11px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .p1 { background: linear-gradient(135deg, #1d3557, #457b9d 55%, #a8dadc); }
+  .p2 { background: linear-gradient(135deg, #2b2d42, #6d597a 55%, #e56b6f); }
+  .p3 { background: linear-gradient(135deg, #1b4332, #2d6a4f 55%, #74c69d); }
+
+  .photo-tag {
+    align-self: flex-start;
+    font-size: 10px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: rgba(8, 10, 14, 0.55);
+    color: #fff;
+  }
+
+  .photo-cap {
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  }
+
+  .search-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 13px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12.5px;
+    color: var(--text-soft);
+  }
+
+  /* Switcher */
+  .switcher-row {
+    margin-top: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .switch-pill {
+    padding: 8px 15px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.025);
+    color: var(--text-soft);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .switch-pill:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+
+  .switch-pill.active {
+    background: rgba(52, 211, 153, 0.12);
+    border-color: rgba(52, 211, 153, 0.35);
+    color: #d1fae5;
+  }
+
+  .switch-more {
+    font-size: 13px;
+    color: var(--text-dim);
+    padding: 0 8px;
+  }
+
+  /* Shared section layout */
+  .section {
+    padding: 88px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--accent);
+    margin-bottom: 14px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: clamp(28px, 3.8vw, 44px);
+    font-weight: 650;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+    color: var(--text);
+  }
+
+  .section-lead {
+    margin: 16px 0 0;
+    max-width: 650px;
+    font-size: 17.5px;
+    line-height: 1.6;
+    color: var(--text-soft);
+  }
+
+  /* Section 2: Agnostic & Low Friction */
+  .agnostic-box {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 44px;
+    align-items: center;
+  }
+
+  .agnostic-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .mini-card {
+    padding: 18px 20px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(22, 27, 38, 0.72), rgba(15, 19, 27, 0.72));
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .mini-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    font-size: 15px;
+  }
+
+  .mini-icon.green { background: var(--accent-soft); color: var(--accent); }
+  .mini-icon.blue { background: var(--blue-soft); color: var(--blue); }
+  .mini-icon.amber { background: var(--amber-soft); color: var(--amber); }
+
+  .mini-card h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .mini-card p {
+    margin: 5px 0 0;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--text-soft);
+  }
+
+  .quote-pill {
+    display: inline-block;
+    margin-top: 20px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: rgba(52, 211, 153, 0.08);
+    border: 1px solid rgba(52, 211, 153, 0.2);
+    color: #c8f7e3;
+    font-size: 14px;
+    line-height: 1.5;
+    max-width: 470px;
+    text-wrap: balance;
+  }
+
+  /* Section 3: Why these tools stick */
+  .pillar-grid {
+    margin-top: 40px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  .pillar {
+    padding: 26px;
+    border-radius: 20px;
+    background: linear-gradient(180deg, rgba(20, 25, 35, 0.75), rgba(13, 17, 24, 0.85));
+    border: 1px solid var(--border);
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 2;
+  }
+
+  .pillar h3 {
+    margin: 0 0 10px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  .pillar p {
+    margin: 0;
+    font-size: 14.5px;
+    line-height: 1.58;
+    color: var(--text-soft);
+  }
+
+  .pillar-meta {
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  /* Section 4: Get started */
+  .steps-grid {
+    margin-top: 38px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  .step {
+    padding: 24px;
+    border-radius: 18px;
+    background: rgba(16, 20, 29, 0.72);
+    border: 1px solid var(--border);
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 4;
+    row-gap: 0;
+  }
+
+  .step-num {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-strong);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    margin-bottom: 14px;
+  }
+
+  .step h3 {
+    margin: 0 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .step p {
+    margin: 0 0 14px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-soft);
+  }
+
+  .step a {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px solid rgba(52, 211, 153, 0.35);
+  }
+
+  .step a:hover {
+    border-bottom-color: var(--accent);
+  }
+
+  .code-line {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #d6f5e7;
+    background: #090c11;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 12px 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: grid;
+    grid-template-columns: 1ch minmax(0, 1fr);
+    column-gap: 1ch;
+  }
+
+  .code-line.command::before {
+    content: "$" / "";
+    color: var(--accent);
+  }
+
+  .code-line.prompt::before {
+    content: "›" / "";
+    color: var(--blue);
+  }
+
+  footer {
+    padding: 36px 0 56px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    font-size: 13px;
+    color: var(--text-dim);
+  }
+
+  footer a {
+    color: var(--text-soft);
+    text-decoration: none;
+  }
+
+  footer a:hover { color: var(--text); }
+
+  /* Primitives bar inside tool card */
+  .primitives-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.015);
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  .primitives-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+  }
+
+  .prim {
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--text-dim);
+    font-size: 11px;
+  }
+
+  .prim.on {
+    border-color: rgba(52, 211, 153, 0.35);
+    background: rgba(52, 211, 153, 0.1);
+    color: #9ff0cf;
+  }
+
+  .prim-plus {
+    color: var(--text-dim);
+    font-size: 11px;
+  }
+
+  /* Net Worth scene */
+  .nw-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .nw-total {
+    font-size: 26px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .nw-delta {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--accent);
+    background: rgba(52, 211, 153, 0.1);
+    padding: 4px 8px;
+    border-radius: 999px;
+  }
+
+  .nw-list {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .nw-row {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .nw-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  .nw-name { font-weight: 500; color: var(--text); }
+
+  .nw-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: #dbe2ee;
+  }
+
+  .nw-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    cursor: pointer;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+  }
+
+  .nw-btn:hover {
+    border-color: rgba(52, 211, 153, 0.45);
+    background: rgba(52, 211, 153, 0.12);
+  }
+
+  .nw-bar-track {
+    margin-top: 8px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+  }
+
+  .nw-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #34d399, #60a5fa);
+    transition: width 0.2s ease;
+  }
+
+  /* Job Tracker scene */
+  .job-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .job-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .job-main { min-width: 0; }
+  .job-company { font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .job-role { font-size: 11.5px; color: var(--text-soft); margin-top: 2px; }
+
+  .job-stage {
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-soft);
+    transition: transform 0.12s ease, border-color 0.15s ease;
+    white-space: nowrap;
+  }
+
+  .job-stage:hover { transform: translateY(-1px); }
+  .job-stage.stage-Screen { background: rgba(96, 165, 250, 0.14); border-color: rgba(96, 165, 250, 0.35); color: #93c5fd; }
+  .job-stage.stage-Interview { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.35); color: #fde68a; }
+  .job-stage.stage-Offer { background: rgba(52, 211, 153, 0.16); border-color: rgba(52, 211, 153, 0.4); color: #6ee7b7; }
+
+  /* Photo filter controls */
+  .photo-filters {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .pf-btn {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-soft);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+
+  .pf-btn.active {
+    background: rgba(52, 211, 153, 0.14);
+    border-color: rgba(52, 211, 153, 0.35);
+    color: #a7f3d0;
+  }
+
+  .note-row[data-seek] {
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+  }
+
+  .note-row[data-seek]:hover {
+    border-color: rgba(52, 211, 153, 0.35);
+  }
+
+  @media (max-width: 900px) {
+    h1 { white-space: normal; }
+    .stage {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 24px;
+      padding: 22px;
+    }
+    .bridge-col { display: none; }
+    .nav-links { display: none; }
+    .agnostic-box,
+    .pillar-grid,
+    .steps-grid {
+      grid-template-columns: 1fr;
+    }
+    .pillar,
+    .step {
+      grid-template-rows: auto;
+      grid-row: auto;
+    }
+    .pillar { gap: 18px; }
+  }
+
+  @media (max-width: 560px) {
+    .stage { padding: 16px; }
+    .tool-header,
+    .tool-body,
+    .primitives-bar { padding-inline: 12px; }
+    .kanban { grid-template-columns: 1fr; }
+    .nw-row { padding-inline: 8px; }
+    .nw-controls { gap: 4px; }
+    .player-top,
+    .note-row {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 4px 10px;
+    }
+    .play-btn,
+    .note-stamp { grid-row: span 2; }
+    .track-time,
+    .note-who { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+  <div class="backdrop"></div>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="#">
+        <img class="brand-mark" src="favicon.svg" alt="">
+        tinyapps
+      </a>
+      <div class="nav-links">
+        <a href="#agnostic">Any agent</a>
+        <a href="#why">How it works</a>
+        <a href="#start">Get started</a>
+        <a class="nav-cta" href="https://github.com/arjunmahishi/tinyapps">GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="hero-copy">
+        <h1>Tools that outlive the chat.</h1>
+        <p class="subhead">
+          Give your agent the basic building blocks of software: a UI, a database, and file storage, all on your own machine.
+          Ask for whatever you need. It builds a real app you and your agent can keep using, without handing your personal data to a third-party service.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="#start">Get started</a>
+          <a class="btn btn-secondary" href="#why">How it works</a>
+        </div>
+      </div>
+
+      <div class="stage-shell">
+        <div class="stage">
+          <div class="chat-col">
+            <div class="phase-tag">
+              <span class="phase-dot"></span>
+              Started in chat
+            </div>
+            <div class="chat-scenes" id="chat-scenes"></div>
+          </div>
+
+          <div class="bridge-col" aria-hidden="true">
+            <div class="bridge-beam"></div>
+          </div>
+
+          <div class="tool-col">
+            <div class="tool-card" id="tool-card"></div>
+          </div>
+        </div>
+
+        <div class="switcher-row" role="tablist" aria-label="Example tools">
+          <button class="switch-pill active" data-scene="networth">Net Worth</button>
+          <button class="switch-pill" data-scene="jobs">Job Tracker</button>
+          <button class="switch-pill" data-scene="kanban">Kanban</button>
+          <button class="switch-pill" data-scene="photos">Photo Archive</button>
+          <button class="switch-pill" data-scene="media">Media Player</button>
+          <span class="switch-more">and whatever else you ask for</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="agnostic">
+      <div class="agnostic-box">
+        <div>
+          <div class="eyebrow">Bring your own AI</div>
+          <h2>Any model. Any agent.<br>No code required after setup.</h2>
+          <p class="section-lead">
+            Claude, GPT, Gemini, or a local model on your machine.
+            If your agent can write a file, it can build with tinyapps.
+          </p>
+          <div class="quote-pill">
+            Once tinyapps is running, your hardest task is typing "actually, make the font bigger."
+          </div>
+        </div>
+
+        <div class="agnostic-cards">
+          <div class="mini-card">
+            <div class="mini-icon green">✦</div>
+            <div>
+              <h3>Model agnostic</h3>
+              <p>Switch models next month. Your apps are plain HTML and database files, so they never notice and never break.</p>
+            </div>
+          </div>
+          <div class="mini-card">
+            <div class="mini-icon blue">⌘</div>
+            <div>
+              <h3>Harness agnostic</h3>
+              <p>Works with Hermes, Claude Code, Codex, or whatever you move to next. One Markdown skill file teaches it the rules.</p>
+            </div>
+          </div>
+          <div class="mini-card">
+            <div class="mini-icon amber">✎</div>
+            <div>
+              <h3>Iterate in plain English</h3>
+              <p>No frameworks, no build steps, no deploy buttons. Ask for a change in chat and refresh the page.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="why">
+      <div class="eyebrow">How it works</div>
+      <h2>Plain files on your disk, ready for both of you.</h2>
+      <p class="section-lead">
+        Each app is an HTML page paired with its own database in a regular folder. No proprietary format, no cloud backend, and nothing your agent has to guess.
+      </p>
+
+      <div class="pillar-grid">
+        <div class="pillar">
+          <div>
+            <h3>Shared database</h3>
+            <p>Every app gets its own local database. You use the app in your browser, and your agent reads and updates the same database directly.</p>
+          </div>
+          <div class="pillar-meta">Per-app DB · browser + agent access</div>
+        </div>
+
+        <div class="pillar">
+          <div>
+            <h3>File storage and media</h3>
+            <p>Apps can store and serve files like photos, PDFs, audio, and video straight from disk, with proper streaming for audio and video playback.</p>
+          </div>
+          <div class="pillar-meta">Local file storage · media streaming</div>
+        </div>
+
+        <div class="pillar">
+          <div>
+            <h3>Runs on hardware you own</h3>
+            <p>One small Go binary running on your laptop, a Raspberry Pi, or a home server. Everything lives under one configurable directory, easy to back up, inspect, or move whenever you want.</p>
+          </div>
+          <div class="pillar-meta">Single binary · MIT licensed · self-hosted</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="start">
+      <div class="eyebrow">Get started</div>
+      <h2>Three steps to your first app.</h2>
+      <p class="section-lead">
+        Start the server, hand your agent the skill file, and ask for what you want.
+      </p>
+
+      <div class="steps-grid">
+        <div class="step">
+          <div class="step-num">1</div>
+          <h3>Start tinyapps</h3>
+          <p>Download the binary from <a href="https://github.com/arjunmahishi/tinyapps/releases">GitHub Releases</a> or build it from source, then run it. All your apps live under localhost:8080.</p>
+          <div class="code-line command">./tinyapps</div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">2</div>
+          <h3>Add the skill</h3>
+          <p>Print the Markdown skill and drop it into your agent's skills folder.</p>
+          <div class="code-line command">./tinyapps skill > SKILL.md</div>
+        </div>
+
+        <div class="step">
+          <div class="step-num">3</div>
+          <h3>Ask your agent</h3>
+          <p>Describe the tool you want. As soon as your agent writes the file, it shows up in your tinyapps library.</p>
+          <div class="code-line prompt">"Build me a simple net worth tracker."</div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>tinyapps · MIT License</span>
+      <span><a href="https://github.com/arjunmahishi/tinyapps">github.com/arjunmahishi/tinyapps</a></span>
+    </footer>
+  </div>
+
+<script>
+  function renderTool(html, preserveScroll = false) {
+    const card = document.getElementById("tool-card");
+    const scrollTop = preserveScroll ? card.querySelector(".tool-body").scrollTop : 0;
+    card.innerHTML = html;
+    card.querySelector(".tool-body").scrollTop = scrollTop;
+  }
+
+  function renderPrimitives(active) {
+    const list = ["UI", "DB", "Files"];
+    const pills = list.map((name, i) => {
+      const cls = active.includes(name) ? "prim on" : "prim";
+      const sep = i < list.length - 1 ? `<span class="prim-plus">+</span>` : "";
+      return `<span class="${cls}">${name}</span>${sep}`;
+    }).join("");
+    return `
+      <div class="primitives-bar">
+        <span>Built from</span>
+        <span class="primitives-pills">${pills}</span>
+      </div>
+    `;
+  }
+
+  const nwState = [
+    { name: "Checking", amount: 14200 },
+    { name: "Index Funds", amount: 62800 },
+    { name: "Emergency Cash", amount: 18500 }
+  ];
+
+  const jobStages = ["Applied", "Screen", "Interview", "Offer"];
+  const jobsState = [
+    { company: "Northstar Labs", role: "Senior Backend Engineer · Remote", stage: "Interview" },
+    { company: "Kestrel Systems", role: "Staff Infrastructure · Berlin", stage: "Screen" },
+    { company: "Fieldwork AI", role: "Systems Engineer · Amsterdam", stage: "Applied" },
+    { company: "Boreal Data", role: "Distributed Systems · Remote", stage: "Offer" }
+  ];
+
+  const kanbanState = [
+    { id: 1, title: "Set up automated backups", tag: "Ops", col: "Next" },
+    { id: 2, title: "Clean up old DNS records", tag: "Home lab", col: "Next" },
+    { id: 3, title: "Finish site copy edits", tag: "Site", col: "Doing" },
+    { id: 4, title: "Add media range requests", tag: "Server", col: "Done" }
+  ];
+
+  const photoItems = [
+    { cls: "p1", tag: "Kyoto · 35mm", cap: "Rain at Kamo River", tags: ["35mm", "Japan"] },
+    { cls: "p2", tag: "Lisbon · 35mm", cap: "Tram 28 dusk", tags: ["35mm", "Europe"] },
+    { cls: "p3", tag: "Coorg · Digital", cap: "Morning mist", tags: ["Digital", "India"] }
+  ];
+  let activePhotoFilter = "All";
+
+  const heights = [28, 46, 35, 68, 84, 54, 72, 95, 60, 42, 78, 88, 66, 52, 92, 74, 48, 62, 85, 70, 44, 58, 76, 62, 40, 52, 68, 45, 34, 50, 38, 26];
+  const totalSeconds = 198;
+  let playedCount = 17;
+  let playing = false;
+  let timer = null;
+
+  function fmtTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function renderNetWorth() {
+    const total = nwState.reduce((sum, a) => sum + a.amount, 0);
+    const rows = nwState.map((a, idx) => {
+      const pct = total > 0 ? Math.round((a.amount / total) * 100) : 0;
+      return `
+        <div class="nw-row">
+          <div class="nw-row-head">
+            <span class="nw-name">${a.name}</span>
+            <span class="nw-controls">
+              <button class="nw-btn" data-nw-idx="${idx}" data-delta="-500" title="Subtract $500">-</button>
+              <span>$${a.amount.toLocaleString()}</span>
+              <button class="nw-btn" data-nw-idx="${idx}" data-delta="500" title="Add $500">+</button>
+            </span>
+          </div>
+          <div class="nw-bar-track"><div class="nw-bar-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div class="tool-header">
+        <div class="tool-title-group">
+          <div class="tool-icon">$</div>
+          <div>
+            <div class="tool-title">Net Worth</div>
+            <div class="tool-sub">Click + or - to update balances</div>
+          </div>
+        </div>
+      </div>
+      <div class="tool-body" tabindex="0" role="region" aria-label="Demo content">
+        <div class="nw-top">
+          <div class="nw-total">$${total.toLocaleString()}</div>
+          <div class="nw-delta">+$3,400 this month</div>
+        </div>
+        <div class="nw-list">${rows}</div>
+      </div>
+      ${renderPrimitives(["UI", "DB"])}
+    `;
+  }
+
+  function wireNetWorth() {
+    document.querySelectorAll("[data-nw-idx]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.nwIdx);
+        const delta = Number(btn.dataset.delta);
+        nwState[idx].amount = Math.max(0, nwState[idx].amount + delta);
+        renderTool(renderNetWorth(), true);
+        wireNetWorth();
+      });
+    });
+  }
+
+  function renderJobs() {
+    const activeCount = jobsState.filter(j => j.stage !== "Applied").length;
+    const rows = jobsState.map((j, idx) => `
+      <div class="job-row">
+        <div class="job-main">
+          <div class="job-company">${j.company}</div>
+          <div class="job-role">${j.role}</div>
+        </div>
+        <button class="job-stage stage-${j.stage}" data-job-idx="${idx}" title="Click to advance stage">${j.stage}</button>
+      </div>
+    `).join("");
+
+    return `
+      <div class="tool-header">
+        <div class="tool-title-group">
+          <div class="tool-icon">✓</div>
+          <div>
+            <div class="tool-title">Job Tracker</div>
+            <div class="tool-sub">${jobsState.length} roles · ${activeCount} active · click a stage</div>
+          </div>
+        </div>
+      </div>
+      <div class="tool-body" tabindex="0" role="region" aria-label="Demo content">
+        <div class="job-list">${rows}</div>
+      </div>
+      ${renderPrimitives(["UI", "DB"])}
+    `;
+  }
+
+  function wireJobs() {
+    document.querySelectorAll("[data-job-idx]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.jobIdx);
+        const cur = jobStages.indexOf(jobsState[idx].stage);
+        jobsState[idx].stage = jobStages[(cur + 1) % jobStages.length];
+        renderTool(renderJobs(), true);
+        wireJobs();
+      });
+    });
+  }
+
+  function renderKanban() {
+    const cols = ["Next", "Doing", "Done"];
+    const htmlCols = cols.map(col => {
+      const items = kanbanState.filter(c => c.col === col);
+      const cards = items.map(c => `
+        <div class="k-card" data-k-id="${c.id}" style="${col === "Done" ? "opacity:.72" : ""}">
+          ${c.title}
+          <div class="k-meta"><span class="k-badge ${col === "Done" ? "done" : ""}">${c.tag}</span><span>Move →</span></div>
+        </div>
+      `).join("");
+      return `
+        <div class="k-col">
+          <div class="k-head"><span>${col}</span><span>${items.length}</span></div>
+          ${cards}
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div class="tool-header">
+        <div class="tool-title-group">
+          <div class="tool-icon">▦</div>
+          <div>
+            <div class="tool-title">Kanban</div>
+            <div class="tool-sub">Click any card to move it across columns</div>
+          </div>
+        </div>
+      </div>
+      <div class="tool-body" tabindex="0" role="region" aria-label="Demo content">
+        <div class="kanban">${htmlCols}</div>
+      </div>
+      ${renderPrimitives(["UI", "DB"])}
+    `;
+  }
+
+  function wireKanban() {
+    const order = ["Next", "Doing", "Done"];
+    document.querySelectorAll("[data-k-id]").forEach(card => {
+      card.addEventListener("click", () => {
+        const id = Number(card.dataset.kId);
+        const item = kanbanState.find(c => c.id === id);
+        if (!item) return;
+        item.col = order[(order.indexOf(item.col) + 1) % order.length];
+        renderTool(renderKanban(), true);
+        wireKanban();
+      });
+    });
+  }
+
+  function renderPhotos() {
+    const filters = ["All", "35mm", "Digital", "Japan"];
+    const visible = activePhotoFilter === "All"
+      ? photoItems
+      : photoItems.filter(p => p.tags.includes(activePhotoFilter));
+
+    const tiles = visible.map(p => `
+      <div class="photo-tile ${p.cls}">
+        <span class="photo-tag">${p.tag}</span>
+        <span class="photo-cap">${p.cap}</span>
+      </div>
+    `).join("");
+
+    const filterBtns = filters.map(f => `
+      <button class="pf-btn ${activePhotoFilter === f ? "active" : ""}" data-pf="${f}">${f}</button>
+    `).join("");
+
+    return `
+      <div class="tool-header">
+        <div class="tool-title-group">
+          <div class="tool-icon">◫</div>
+          <div>
+            <div class="tool-title">Photo Archive</div>
+            <div class="tool-sub">Stored on your disk, searchable by tag</div>
+          </div>
+        </div>
+      </div>
+      <div class="tool-body" tabindex="0" role="region" aria-label="Demo content">
+        <div class="photo-grid">${tiles}</div>
+        <div class="search-bar">
+          <div class="photo-filters">${filterBtns}</div>
+          <span style="color: var(--accent); font-size: 11.5px;">${visible.length} shown</span>
+        </div>
+      </div>
+      ${renderPrimitives(["UI", "DB", "Files"])}
+    `;
+  }
+
+  function wirePhotos() {
+    document.querySelectorAll("[data-pf]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activePhotoFilter = btn.dataset.pf;
+        renderTool(renderPhotos(), true);
+        wirePhotos();
+      });
+    });
+  }
+
+  function renderMedia() {
+    const curSec = Math.round((playedCount / heights.length) * totalSeconds);
+    return `
+      <div class="tool-header">
+        <div class="tool-title-group">
+          <div class="tool-icon">♪</div>
+          <div>
+            <div class="tool-title">Media Player</div>
+            <div class="tool-sub">Click play, scrub the waveform, or jump to a note</div>
+          </div>
+        </div>
+      </div>
+      <div class="tool-body" tabindex="0" role="region" aria-label="Demo content">
+        <div class="player-now">
+          <div class="player-top">
+            <button class="play-btn" id="play-toggle" title="Play / Pause">${playing ? "❚❚" : "▶"}</button>
+            <div class="track-meta">
+              <div class="track-name">04_tape_echo_v3.wav</div>
+              <div class="track-tag">14 recordings · local blob storage</div>
+            </div>
+            <div class="track-time" id="track-time">${fmtTime(curSec)} / ${fmtTime(totalSeconds)}</div>
+          </div>
+          <div class="waveform" id="waveform"></div>
+        </div>
+        <div class="note-list">
+          <div class="note-row" data-seek="8">
+            <span class="note-stamp">0:48</span>
+            <span class="note-text">Pull vocal reverb down 2dB before chorus</span>
+            <span class="note-who">You · Tue</span>
+          </div>
+          <div class="note-row" data-seek="17">
+            <span class="note-stamp">1:42</span>
+            <span class="note-text">Compared against v2: bass transition is cleaner</span>
+            <span class="note-who">Agent · 2m ago</span>
+          </div>
+        </div>
+      </div>
+      ${renderPrimitives(["UI", "DB", "Files"])}
+    `;
+  }
+
+  function renderWaveform() {
+    const wf = document.getElementById("waveform");
+    if (!wf) return;
+    wf.innerHTML = heights.map((h, i) =>
+      `<div class="bar ${i < playedCount ? "played" : ""}" data-idx="${i}" style="height:${h}%"></div>`
+    ).join("");
+    const t = document.getElementById("track-time");
+    if (t) {
+      const curSec = Math.round((playedCount / heights.length) * totalSeconds);
+      t.textContent = `${fmtTime(curSec)} / ${fmtTime(totalSeconds)}`;
+    }
+    wf.querySelectorAll(".bar").forEach(bar => {
+      bar.addEventListener("click", () => {
+        playedCount = Number(bar.dataset.idx) + 1;
+        renderWaveform();
+      });
+    });
+  }
+
+  function wireMedia() {
+    renderWaveform();
+    const btn = document.getElementById("play-toggle");
+    if (btn) {
+      btn.addEventListener("click", () => {
+        playing = !playing;
+        btn.textContent = playing ? "❚❚" : "▶";
+        clearInterval(timer);
+        if (playing) {
+          timer = setInterval(() => {
+            playedCount = (playedCount % heights.length) + 1;
+            renderWaveform();
+          }, 280);
+        }
+      });
+    }
+    document.querySelectorAll("[data-seek]").forEach(row => {
+      row.addEventListener("click", () => {
+        playedCount = Number(row.dataset.seek);
+        renderWaveform();
+      });
+    });
+  }
+
+  const scenes = {
+    networth: {
+      chat: [
+        { role: "user", faded: true, label: "You · Last month", text: "I don't want to put my bank balances and net worth into another SaaS app." },
+        { role: "user", faded: false, label: "You", text: "Build me a simple net worth tracker where I can log my accounts and see the breakdown over time." },
+        { role: "agent", faded: false, label: "Your agent", text: "Done. It's backed by its own local database. Update it in the browser or tell me new numbers in chat." }
+      ],
+      footer: "Your numbers stay on your machine. You and your agent both read the same DB.",
+      render: renderNetWorth,
+      wire: wireNetWorth
+    },
+
+    jobs: {
+      chat: [
+        { role: "user", faded: true, label: "You · 2 weeks ago", text: "My job search notes are split across three spreadsheets and a notes app." },
+        { role: "user", faded: false, label: "You", text: "Make me a job tracker with company, role, stage, and notes. Keep it fast to update." },
+        { role: "agent", faded: false, label: "Your agent", text: "Built it and added the four roles we talked about. Tell me when a call happens and I'll update the stage." }
+      ],
+      footer: "One page for your whole search, updated from the browser or chat.",
+      render: renderJobs,
+      wire: wireJobs
+    },
+
+    kanban: {
+      chat: [
+        { role: "user", faded: true, label: "You · Last month", text: "Jira and Notion feel like way too much for my own projects." },
+        { role: "user", faded: false, label: "You", text: "Build a plain Kanban board with Next, Doing, and Done. That's all I need." },
+        { role: "agent", faded: false, label: "Your agent", text: "Ready. Move cards yourself or ask me to clear out what we shipped." }
+      ],
+      footer: "Enough to replace a bloated project tool, in one HTML file.",
+      render: renderKanban,
+      wire: wireKanban
+    },
+
+    photos: {
+      chat: [
+        { role: "user", faded: true, label: "You · 2 months ago", text: "My travel photos and film scans are scattered across folders." },
+        { role: "user", faded: false, label: "You", text: "Build a clean archive where I can store photos locally, tag by trip and camera, and filter them fast." },
+        { role: "agent", faded: false, label: "Your agent", text: "Done. Drop photos in anytime, or ask me to tag a batch for you." }
+      ],
+      footer: "Two months and 240 photos later, still on your own disk.",
+      render: renderPhotos,
+      wire: wirePhotos
+    },
+
+    media: {
+      chat: [
+        { role: "user", faded: true, label: "You · 3 weeks ago", text: "I want a simple way to review audio and video clips from my phone and laptop." },
+        { role: "user", faded: false, label: "You", text: "Build me a player where I can drop files, scrub through them, and leave timestamped notes." },
+        { role: "agent", faded: false, label: "Your agent", text: "Built it. Files stream straight from disk with seeking, and we can both add notes." }
+      ],
+      footer: "Real file storage and media seeking, not just text in a chat window.",
+      render: renderMedia,
+      wire: wireMedia
+    }
+  };
+
+  document.getElementById("chat-scenes").innerHTML = Object.entries(scenes).map(([key, scene]) => `
+    <div class="chat-scene" data-scene="${key}">
+      <div class="chat-stream">
+        ${scene.chat.map(m => `
+          <div class="bubble ${m.role} ${m.faded ? "faded" : ""}">
+            <span class="speaker">${m.label}</span>
+            ${m.text}
+          </div>
+        `).join("")}
+      </div>
+      <div class="chat-footer">${scene.footer}</div>
+    </div>
+  `).join("");
+
+  function setScene(key) {
+    clearInterval(timer);
+    playing = false;
+    const s = scenes[key];
+    document.querySelectorAll(".chat-scene").forEach(chat => {
+      chat.classList.toggle("active", chat.dataset.scene === key);
+    });
+    renderTool(s.render());
+
+    document.querySelectorAll(".switch-pill").forEach(p => {
+      p.classList.toggle("active", p.dataset.scene === key);
+    });
+
+    s.wire();
+  }
+
+  document.querySelectorAll(".switch-pill").forEach(btn => {
+    btn.addEventListener("click", () => setScene(btn.dataset.scene));
+  });
+
+  setScene("networth");
+</script>
+</body>
+</html>

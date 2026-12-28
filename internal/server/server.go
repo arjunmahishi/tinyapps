@@ -2,6 +2,7 @@
 package server
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -14,12 +15,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/arjunmahishi/tinyapps/internal/core/blobs"
 )
 
 //go:embed templates/*.html
 var templateFiles embed.FS
+
+//go:embed templates/favicon.svg
+var brandIcon []byte
 
 // Server serves the tinyapps library, artifact pages, and app host/frame pages.
 type Server struct {
@@ -67,6 +72,7 @@ func New(home string, hosts []string) (*Server, error) {
 		mux:        http.NewServeMux(),
 	}
 	s.mux.HandleFunc("GET /{$}", s.serveLibrary)
+	s.mux.HandleFunc("GET /favicon.svg", serveBrandIcon)
 	s.mux.HandleFunc("GET /apps", s.serveLibrary)
 	s.mux.HandleFunc("GET /artifacts", s.serveLibrary)
 	s.mux.HandleFunc("GET /artifacts/{ref...}", s.serveArtifact)
@@ -110,6 +116,12 @@ func (s *Server) hostAllowed(host string) bool {
 	}
 	_, ok := s.hosts[strings.ToLower(name)]
 	return ok
+}
+
+func serveBrandIcon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "favicon.svg", time.Time{}, bytes.NewReader(brandIcon))
 }
 
 func writePage(w http.ResponseWriter, status int, body []byte, csp string) {

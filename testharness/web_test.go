@@ -57,6 +57,8 @@ func TestLibraryDiscoversAndListsPages(t *testing.T) {
 		}
 		body := string(response.Body)
 		for _, expected := range []string{
+			`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
+			`<img class="brand-mark" src="/favicon.svg" alt="">`,
 			`<section id="folders"`, `<section id="apps"`, `<section id="artifacts"`,
 			`href="/apps/todo"`, `href="/artifacts/report"`,
 			`href="/apps/career/tracker"`, `href="/artifacts/career/eu/map"`,
@@ -71,6 +73,11 @@ func TestLibraryDiscoversAndListsPages(t *testing.T) {
 				t.Errorf("GET %s unexpectedly contains %q", route, rejected)
 			}
 		}
+	}
+
+	icon := server.Get(t, "/favicon.svg")
+	if icon.Status != http.StatusOK || icon.Header.Get("Content-Type") != "image/svg+xml" || !bytes.HasPrefix(icon.Body, []byte("<svg ")) {
+		t.Errorf("unexpected favicon: status=%d headers=%v body=%q", icon.Status, icon.Header, icon.Body)
 	}
 
 	server.Stop()
@@ -171,6 +178,7 @@ func TestAppHostAndFrameRoutes(t *testing.T) {
 		`<iframe sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="/apps/career/tracker/frame"></iframe>`,
 		`const api = "/api/apps/career/tracker";`,
 		`<title>career/tracker</title>`,
+		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("host page missing %q", expected)
