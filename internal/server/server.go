@@ -4,6 +4,7 @@ package server
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -13,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/arjunmahishi/tinyapps/internal/core/blobs"
 )
 
 //go:embed templates/*.html
@@ -20,13 +23,15 @@ var templateFiles embed.FS
 
 // Server serves the tinyapps library, artifact pages, and app host/frame pages.
 type Server struct {
-	home    string
-	hosts   map[string]struct{}
-	web     *os.Root
-	library *template.Template
-	host    *template.Template
-	sdk     *template.Template
-	mux     *http.ServeMux
+	home       string
+	hosts      map[string]struct{}
+	web        *os.Root
+	blobs      blobs.Store
+	closeBlobs func() error
+	library    *template.Template
+	host       *template.Template
+	sdk        *template.Template
+	mux        *http.ServeMux
 }
 
 // New creates the tinyapps web server for home and accepted host names.
@@ -39,19 +44,27 @@ func New(home string, hosts []string) (*Server, error) {
 	for _, host := range hosts {
 		allowed[strings.ToLower(host)] = struct{}{}
 	}
+	blobStore, closeBlobs, err := blobs.NewFileStore(home)
+	if err != nil {
+		web.Close()
+		return nil, fmt.Errorf("open blob root: %w", err)
+	}
 	templates, err := template.ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
+		_ = closeBlobs()
 		web.Close()
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
 	s := &Server{
-		home:    home,
-		hosts:   allowed,
-		web:     web,
-		library: templates.Lookup("library.html"),
-		host:    templates.Lookup("app-host.html"),
-		sdk:     templates.Lookup("app-sdk.html"),
-		mux:     http.NewServeMux(),
+		home:       home,
+		hosts:      allowed,
+		web:        web,
+		blobs:      blobStore,
+		closeBlobs: closeBlobs,
+		library:    templates.Lookup("library.html"),
+		host:       templates.Lookup("app-host.html"),
+		sdk:        templates.Lookup("app-sdk.html"),
+		mux:        http.NewServeMux(),
 	}
 	s.mux.HandleFunc("GET /{$}", s.serveLibrary)
 	s.mux.HandleFunc("GET /apps", s.serveLibrary)
@@ -62,9 +75,9 @@ func New(home string, hosts []string) (*Server, error) {
 	return s, nil
 }
 
-// Close releases the rooted web filesystem.
+// Close releases resources owned by the server.
 func (s *Server) Close() error {
-	return s.web.Close()
+	return errors.Join(s.web.Close(), s.closeBlobs())
 }
 
 // ServeHTTP validates the Host header and dispatches page routes.

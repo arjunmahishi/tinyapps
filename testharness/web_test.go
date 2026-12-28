@@ -2,7 +2,9 @@ package testharness
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -235,7 +237,7 @@ func TestInvalidPathsAreRejected(t *testing.T) {
 	}
 	for _, method := range []string{"POST", "DELETE", "PUT"} {
 		for path, want := range map[string]int{
-			"/": 405, "/apps/todo": 405, "/artifacts/report": 405, "/api/apps/todo/blobs": 404,
+			"/": 405, "/apps/todo": 405, "/artifacts/report": 405,
 		} {
 			if status := server.Request(t, method, path, []byte("{}"), nil).Status; status != want {
 				t.Errorf("%s %s = %d, want %d", method, path, status, want)
@@ -383,7 +385,7 @@ func TestSQLRouteAndOriginPolicy(t *testing.T) {
 
 	for _, path := range []string{
 		"/api/apps/missing/sql", "/api/apps/Bad_Name/sql", "/api/apps/data/todo/sql",
-		"/api/apps/report/sql", "/api/apps/todo/blobs", "/api/apps/todo/sql/other",
+		"/api/apps/report/sql", "/api/apps/todo/sql/other",
 	} {
 		response := server.Request(t, http.MethodPost, path, []byte(`{"sql":"SELECT 1"}`), map[string]string{
 			"Origin": server.BaseURL, "Content-Type": "application/json",
@@ -573,7 +575,383 @@ func TestSQLParamsResultsAndPersistence(t *testing.T) {
 	}
 }
 
-func TestBrowserSQL(t *testing.T) {
+func TestBlobLifecycleAndRanges(t *testing.T) {
+	server := startServer(t)
+	seedPage(t, server, "apps", "todo", "<p>todo</p>")
+	seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
+	digest := func(data []byte) string {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
+	upload := func(app string, data []byte, contentType string, chunked bool) Response {
+		headers := map[string]string{"Origin": server.BaseURL}
+		if contentType != "" {
+			headers["Content-Type"] = contentType
+		}
+		path := "/api/apps/" + app + "/blobs"
+		if !chunked {
+			return server.Request(t, http.MethodPost, path, data, headers)
+		}
+		request, err := http.NewRequest(http.MethodPost, server.BaseURL+path, io.NopCloser(struct{ io.Reader }{bytes.NewReader(data)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Origin", server.BaseURL)
+		request.Header.Set("Content-Type", contentType)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Response{Status: response.StatusCode, Header: response.Header, Body: body}
+	}
+	hashFrom := func(t *testing.T, response Response) string {
+		t.Helper()
+		if response.Status != http.StatusOK {
+			t.Fatalf("upload status = %d, body = %s", response.Status, response.Body)
+		}
+		var payload struct {
+			Hash string `json:"hash"`
+		}
+		if err := json.Unmarshal(response.Body, &payload); err != nil {
+			t.Fatalf("decode upload response %q: %v", response.Body, err)
+		}
+		return payload.Hash
+	}
+	expectMissing := func(t *testing.T, path string) {
+		t.Helper()
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s should be removed, stat error = %v", path, err)
+		}
+	}
+
+	for _, tt := range []struct {
+		app string
+		dir string
+	}{
+		{"todo", filepath.Join(server.Home, "data", "todo", "blobs")},
+		{"career/tracker", filepath.Join(server.Home, "web", "career", "data", "tracker", "blobs")},
+	} {
+		t.Run(tt.app, func(t *testing.T) {
+			if err := os.MkdirAll(tt.dir, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			existing := []byte("existing bytes")
+			existingHash := digest(existing)
+			if err := os.WriteFile(filepath.Join(tt.dir, existingHash), existing, 0o666); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tt.dir, existingHash+".type"), []byte("audio/mpeg"), 0o666); err != nil {
+				t.Fatal(err)
+			}
+			response := server.Get(t, "/apps/"+tt.app+"/blobs/"+existingHash)
+			if response.Status != http.StatusOK || !bytes.Equal(response.Body, existing) {
+				t.Fatalf("seeded blob GET = %d %q", response.Status, response.Body)
+			}
+			if got := response.Header.Get("Content-Type"); got != "audio/mpeg" {
+				t.Errorf("seeded Content-Type = %q, want audio/mpeg", got)
+			}
+			if got := response.Header.Get("Accept-Ranges"); got != "bytes" {
+				t.Errorf("Accept-Ranges = %q, want bytes", got)
+			}
+			if got := response.Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if got := response.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+			if got := response.Header.Get("Content-Security-Policy"); got != "sandbox" {
+				t.Errorf("Content-Security-Policy = %q, want sandbox", got)
+			}
+
+			payload := bytes.Repeat([]byte{0, 1, 2, 255, 'a'}, 260_000)
+			hash := digest(payload)
+			uploaded := hashFrom(t, upload(tt.app, payload, "image/png", tt.app == "career/tracker"))
+			if uploaded != hash {
+				t.Fatalf("upload hash = %q, want %q", uploaded, hash)
+			}
+			stored, err := os.ReadFile(filepath.Join(tt.dir, hash))
+			if err != nil || !bytes.Equal(stored, payload) {
+				t.Errorf("stored blob bytes mismatch, err = %v", err)
+			}
+			storedType, err := os.ReadFile(filepath.Join(tt.dir, hash+".type"))
+			if err != nil || string(storedType) != "image/png" {
+				t.Errorf("stored type = %q, err = %v, want image/png", storedType, err)
+			}
+			entries, err := os.ReadDir(tt.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), ".upload-") {
+					t.Errorf("staging file left behind: %s", entry.Name())
+				}
+			}
+
+			blobURL := "/apps/" + tt.app + "/blobs/" + hash
+			response = server.Get(t, blobURL)
+			if response.Status != http.StatusOK || !bytes.Equal(response.Body, payload) {
+				t.Fatalf("full GET = %d, body length %d", response.Status, len(response.Body))
+			}
+			if got := response.Header.Get("Content-Type"); got != "image/png" {
+				t.Errorf("GET Content-Type = %q, want image/png", got)
+			}
+			if got := response.Header.Get("Content-Length"); got != strconv.Itoa(len(payload)) {
+				t.Errorf("GET Content-Length = %q, want %d", got, len(payload))
+			}
+
+			response = server.Request(t, http.MethodHead, blobURL, nil, nil)
+			if response.Status != http.StatusOK || len(response.Body) != 0 || response.Header.Get("Content-Length") != strconv.Itoa(len(payload)) {
+				t.Errorf("HEAD = %d, body %d, Content-Length %q", response.Status, len(response.Body), response.Header.Get("Content-Length"))
+			}
+
+			total := strconv.Itoa(len(payload))
+			for _, rangeCase := range []struct {
+				name         string
+				header       string
+				wantStatus   int
+				wantBody     []byte
+				contentRange string
+			}{
+				{"bounded", "bytes=1-3", 206, payload[1:4], "bytes 1-3/" + total},
+				{"open-ended", "bytes=" + strconv.Itoa(len(payload)-4) + "-", 206, payload[len(payload)-4:], "bytes " + strconv.Itoa(len(payload)-4) + "-" + strconv.Itoa(len(payload)-1) + "/" + total},
+				{"suffix", "bytes=-4", 206, payload[len(payload)-4:], "bytes " + strconv.Itoa(len(payload)-4) + "-" + strconv.Itoa(len(payload)-1) + "/" + total},
+				{"unsatisfiable", "bytes=" + total + "-", 416, nil, "bytes */" + total},
+			} {
+				t.Run(rangeCase.name, func(t *testing.T) {
+					response := server.Request(t, http.MethodGet, blobURL, nil, map[string]string{"Range": rangeCase.header})
+					if response.Status != rangeCase.wantStatus {
+						t.Fatalf("Range %q status = %d, want %d", rangeCase.header, response.Status, rangeCase.wantStatus)
+					}
+					if rangeCase.wantBody != nil && !bytes.Equal(response.Body, rangeCase.wantBody) {
+						t.Errorf("Range %q body = %q, want %q", rangeCase.header, response.Body, rangeCase.wantBody)
+					}
+					if got := response.Header.Get("Content-Range"); got != rangeCase.contentRange {
+						t.Errorf("Range %q Content-Range = %q, want %q", rangeCase.header, got, rangeCase.contentRange)
+					}
+					if rangeCase.wantStatus == 206 && response.Header.Get("Accept-Ranges") != "bytes" {
+						t.Errorf("Range %q Accept-Ranges = %q", rangeCase.header, response.Header.Get("Accept-Ranges"))
+					}
+				})
+			}
+
+			if tt.app == "todo" {
+				if got := hashFrom(t, upload(tt.app, payload, "video/mp4", false)); got != hash {
+					t.Errorf("reupload hash = %q, want %q", got, hash)
+				}
+				if got := server.Get(t, blobURL).Header.Get("Content-Type"); got != "video/mp4" {
+					t.Errorf("reupload Content-Type = %q, want video/mp4", got)
+				}
+			}
+
+			emptyHash := hashFrom(t, upload(tt.app, []byte{}, "", false))
+			if emptyHash != digest(nil) {
+				t.Errorf("empty hash = %q, want %q", emptyHash, digest(nil))
+			}
+			response = server.Get(t, "/apps/"+tt.app+"/blobs/"+emptyHash)
+			if response.Status != http.StatusOK || len(response.Body) != 0 || response.Header.Get("Content-Length") != "0" || response.Header.Get("Content-Type") != "application/octet-stream" {
+				t.Errorf("empty blob GET = %d, len %d, Content-Length %q, type %q", response.Status, len(response.Body), response.Header.Get("Content-Length"), response.Header.Get("Content-Type"))
+			}
+
+			if tt.app == "todo" {
+				fallback := []byte("invalid content type")
+				fallbackHash := hashFrom(t, upload(tt.app, fallback, "not a valid type", false))
+				if got := server.Get(t, "/apps/"+tt.app+"/blobs/"+fallbackHash).Header.Get("Content-Type"); got != "application/octet-stream" {
+					t.Errorf("invalid stored type served as %q, want application/octet-stream", got)
+				}
+			}
+
+			noType := []byte("sidecar missing")
+			noTypeHash := digest(noType)
+			if err := os.WriteFile(filepath.Join(tt.dir, noTypeHash), noType, 0o666); err != nil {
+				t.Fatal(err)
+			}
+			if got := server.Get(t, "/apps/"+tt.app+"/blobs/"+noTypeHash).Header.Get("Content-Type"); got != "application/octet-stream" {
+				t.Errorf("blob without sidecar Content-Type = %q, want application/octet-stream", got)
+			}
+
+			deleteHeaders := map[string]string{"Origin": server.BaseURL}
+			for _, deleteHash := range []string{existingHash, noTypeHash, hash} {
+				response = server.Request(t, http.MethodDelete, "/api/apps/"+tt.app+"/blobs/"+deleteHash, nil, deleteHeaders)
+				if response.Status != http.StatusOK {
+					t.Fatalf("DELETE %s status = %d, body = %s", deleteHash, response.Status, response.Body)
+				}
+				expectMissing(t, filepath.Join(tt.dir, deleteHash))
+				expectMissing(t, filepath.Join(tt.dir, deleteHash+".type"))
+				if status := server.Get(t, "/apps/"+tt.app+"/blobs/"+deleteHash).Status; status != http.StatusNotFound {
+					t.Errorf("GET deleted %s = %d, want 404", deleteHash, status)
+				}
+				again := server.Request(t, http.MethodDelete, "/api/apps/"+tt.app+"/blobs/"+deleteHash, nil, deleteHeaders)
+				if again.Status != http.StatusNotFound {
+					t.Errorf("second DELETE %s = %d, want 404", deleteHash, again.Status)
+				}
+			}
+		})
+	}
+}
+
+func TestBlobRoutesAndOriginPolicy(t *testing.T) {
+	server := launchServer(t, map[string]string{
+		"TINYAPPS_HOME":  filepath.Join(t.TempDir(), "home"),
+		"TINYAPPS_HOST":  "127.0.0.1",
+		"TINYAPPS_PORT":  strconv.Itoa(freePort(t)),
+		"TINYAPPS_HOSTS": "apps.example.com",
+	})
+	seedPage(t, server, "apps", "todo", "<p>todo</p>")
+	seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
+	seedPage(t, server, "artifacts", "report", "<p>report</p>")
+	port := strconv.Itoa(server.Port)
+	hashOf := func(data []byte) string {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
+
+	for _, tt := range []struct {
+		name   string
+		host   string
+		origin string
+		want   int
+	}{
+		{"loopback", "127.0.0.1:" + port, "http://127.0.0.1:" + port, 200},
+		{"proxy behind tls", "apps.example.com", "https://apps.example.com", 200},
+		{"missing origin", "127.0.0.1:" + port, "", 403},
+		{"null origin", "127.0.0.1:" + port, "null", 403},
+		{"foreign origin", "127.0.0.1:" + port, "https://evil.example", 403},
+		{"wrong port", "127.0.0.1:" + port, "http://127.0.0.1:1", 403},
+		{"forwarded host does not override", "127.0.0.1:" + port, "https://evil.example", 403},
+	} {
+		t.Run("upload "+tt.name, func(t *testing.T) {
+			data := []byte("upload " + tt.name)
+			hash := hashOf(data)
+			headers := map[string]string{
+				"Host":              tt.host,
+				"Content-Type":      "text/plain",
+				"X-Forwarded-Host":  "evil.example",
+				"X-Forwarded-Proto": "https",
+			}
+			if tt.origin != "" {
+				headers["Origin"] = tt.origin
+			}
+			response := server.Request(t, http.MethodPost, "/api/apps/todo/blobs", data, headers)
+			if response.Status != tt.want {
+				t.Fatalf("status = %d, want %d, body = %s", response.Status, tt.want, response.Body)
+			}
+			if tt.want == 403 && !bytes.Contains(response.Body, []byte(`"forbidden origin"`)) {
+				t.Errorf("403 body = %s", response.Body)
+			}
+			if tt.want == 200 && !bytes.Contains(response.Body, []byte(`"hash":"`+hash+`"`)) {
+				t.Errorf("200 body = %s, want hash %s", response.Body, hash)
+			}
+			wantGet := http.StatusNotFound
+			if tt.want == http.StatusOK {
+				wantGet = http.StatusOK
+			}
+			if got := server.Get(t, "/apps/todo/blobs/"+hash).Status; got != wantGet {
+				t.Errorf("GET uploaded blob = %d, want %d", got, wantGet)
+			}
+		})
+	}
+
+	protected := []byte("protected")
+	protectedHash := hashOf(protected)
+	validOrigin := map[string]string{"Origin": server.BaseURL, "Content-Type": "image/png"}
+	uploadResponse := server.Request(t, http.MethodPost, "/api/apps/todo/blobs", protected, validOrigin)
+	if uploadResponse.Status != http.StatusOK {
+		t.Fatalf("seed upload = %d %s", uploadResponse.Status, uploadResponse.Body)
+	}
+	protectedURL := "/api/apps/todo/blobs/" + protectedHash
+
+	for _, tt := range []struct {
+		name   string
+		host   string
+		origin string
+	}{
+		{"missing origin", "127.0.0.1:" + port, ""},
+		{"null origin", "127.0.0.1:" + port, "null"},
+		{"foreign host", "127.0.0.1:" + port, "https://evil.example"},
+		{"wrong port", "127.0.0.1:" + port, "http://127.0.0.1:1"},
+		{"forwarded host does not override", "127.0.0.1:" + port, "https://evil.example"},
+	} {
+		t.Run("delete "+tt.name, func(t *testing.T) {
+			headers := map[string]string{"Host": tt.host, "X-Forwarded-Host": "evil.example"}
+			if tt.origin != "" {
+				headers["Origin"] = tt.origin
+			}
+			response := server.Request(t, http.MethodDelete, protectedURL, nil, headers)
+			if response.Status != http.StatusForbidden || !bytes.Contains(response.Body, []byte(`"forbidden origin"`)) {
+				t.Fatalf("DELETE = %d %s, want 403 forbidden origin", response.Status, response.Body)
+			}
+			if status := server.Get(t, "/apps/todo/blobs/"+protectedHash).Status; status != http.StatusOK {
+				t.Errorf("rejected delete removed blob, GET = %d", status)
+			}
+		})
+	}
+
+	proxyOrigin := map[string]string{"Host": "apps.example.com", "Origin": "https://apps.example.com"}
+	response := server.Request(t, http.MethodDelete, protectedURL, nil, proxyOrigin)
+	if response.Status != http.StatusOK || !bytes.Contains(response.Body, []byte(`"hash":"`+protectedHash+`"`)) {
+		t.Fatalf("proxy DELETE = %d %s", response.Status, response.Body)
+	}
+	if status := server.Get(t, "/apps/todo/blobs/"+protectedHash).Status; status != http.StatusNotFound {
+		t.Errorf("GET after delete = %d, want 404", status)
+	}
+	if status := server.Request(t, http.MethodDelete, protectedURL, nil, map[string]string{"Origin": server.BaseURL}).Status; status != http.StatusNotFound {
+		t.Errorf("DELETE missing blob = %d, want 404", status)
+	}
+	if status := server.Request(t, http.MethodDelete, "/api/apps/todo/blobs/"+strings.Repeat("0", 64), nil, map[string]string{"Origin": server.BaseURL}).Status; status != http.StatusNotFound {
+		t.Errorf("DELETE other missing blob = %d, want 404", status)
+	}
+
+	for _, path := range []string{
+		"/api/apps/missing/blobs", "/api/apps/report/blobs", "/api/apps/Bad_Name/blobs",
+	} {
+		if status := server.Request(t, http.MethodPost, path, []byte("data"), map[string]string{"Origin": server.BaseURL}).Status; status != http.StatusNotFound {
+			t.Errorf("POST %s = %d, want 404", path, status)
+		}
+	}
+	for _, path := range []string{
+		"/api/apps/todo/blobs/not-a-hash", "/api/apps/todo/blobs/" + strings.ToUpper(protectedHash),
+	} {
+		for _, method := range []string{http.MethodPost, http.MethodDelete} {
+			if status := server.Request(t, method, path, []byte("data"), map[string]string{"Origin": server.BaseURL}).Status; status != http.StatusNotFound {
+				t.Errorf("%s %s = %d, want 404", method, path, status)
+			}
+		}
+	}
+	for _, path := range []string{
+		"/apps/missing/blobs/" + protectedHash, "/apps/report/blobs/" + protectedHash,
+		"/apps/todo/blobs/not-a-hash", "/apps/todo/blobs/" + strings.ToUpper(protectedHash), "/apps/todo/blobs",
+	} {
+		if status := server.Get(t, path).Status; status != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, status)
+		}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		method string
+		path   string
+		allow  string
+	}{
+		{"GET upload route", http.MethodGet, "/api/apps/todo/blobs", http.MethodPost},
+		{"DELETE upload route", http.MethodDelete, "/api/apps/todo/blobs", http.MethodPost},
+		{"POST delete route", http.MethodPost, "/api/apps/todo/blobs/" + protectedHash, http.MethodDelete},
+		{"GET delete route", http.MethodGet, "/api/apps/todo/blobs/" + protectedHash, http.MethodDelete},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response := server.Request(t, tt.method, tt.path, nil, map[string]string{"Origin": server.BaseURL})
+			if response.Status != http.StatusMethodNotAllowed || response.Header.Get("Allow") != tt.allow {
+				t.Errorf("%s %s = %d Allow %q, want 405 Allow %q", tt.method, tt.path, response.Status, response.Header.Get("Allow"), tt.allow)
+			}
+		})
+	}
+}
+
+func TestBrowserSDK(t *testing.T) {
 	python := os.Getenv("TINYAPPS_BROWSER_PYTHON")
 	if python == "" {
 		t.Skip("set TINYAPPS_BROWSER_PYTHON (or run make test-browser-go) to run the browser check")
@@ -589,7 +967,23 @@ const out = document.querySelector("#out");
     await app.sql("CREATE TABLE notes(body TEXT)");
     await app.sql("INSERT INTO notes VALUES (?)", ["hello from browser"]);
     const rows = await app.sql("SELECT body, ? AS echo FROM notes ORDER BY rowid DESC LIMIT 1", [42]);
-    out.textContent = JSON.stringify(rows);
+    let invalidDelete = "";
+    try {
+      await app.deleteBlob("not-a-hash");
+    } catch (err) {
+      invalidDelete = err.message;
+    }
+    const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), c => c.charCodeAt(0));
+    const hash = await app.putBlob(new Blob([png], { type: "image/png" }));
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error("blob image failed"));
+      img.src = "/apps/sqlapp/blobs/" + hash;
+      document.body.append(img);
+    });
+    const deleted = await app.deleteBlob(hash);
+    out.textContent = JSON.stringify({ rows, hash, width: img.naturalWidth, deleted, invalidDelete });
   } catch (err) {
     out.textContent = "error: " + err.message;
   }
@@ -598,6 +992,7 @@ const out = document.querySelector("#out");
 
 	const script = `
 import json
+import re
 import sys
 from playwright.sync_api import expect, sync_playwright
 
@@ -620,8 +1015,19 @@ with sync_playwright() as p, p.chromium.launch(channel="chrome") as browser:
     except ValueError:
         raise AssertionError(f"app output: {text!r}\n" + "\n".join(log))
     expected = [{"body": "hello from browser", "echo": 42}]
-    if result != expected:
-        raise AssertionError(f"SQL result = {result!r}, want {expected!r}\n" + "\n".join(log))
+    if result["rows"] != expected:
+        raise AssertionError(f"SQL result = {result['rows']!r}, want {expected!r}\n" + "\n".join(log))
+    if not re.fullmatch(r"[0-9a-f]{64}", result["hash"]):
+        raise AssertionError(f"blob hash = {result['hash']!r}\n" + "\n".join(log))
+    if result["deleted"] != result["hash"]:
+        raise AssertionError(f"deleteBlob returned {result['deleted']!r}\n" + "\n".join(log))
+    if result["invalidDelete"] != "invalid blob hash":
+        raise AssertionError(f"invalid delete error = {result['invalidDelete']!r}\n" + "\n".join(log))
+    if result["width"] != 1:
+        raise AssertionError(f"blob image width = {result['width']!r}\n" + "\n".join(log))
+    deleted = page.request.get(sys.argv[1] + "/apps/sqlapp/blobs/" + result["hash"])
+    if deleted.status != 404:
+        raise AssertionError(f"deleted blob status = {deleted.status}\n" + "\n".join(log))
 `
 	command := exec.Command(python, "-c", script, server.BaseURL)
 	if output, err := command.CombinedOutput(); err != nil {

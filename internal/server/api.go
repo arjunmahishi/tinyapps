@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"math"
 	"mime"
@@ -17,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/arjunmahishi/tinyapps/internal/core"
+	"github.com/arjunmahishi/tinyapps/internal/core/blobs"
 	"github.com/arjunmahishi/tinyapps/internal/core/db"
 )
 
@@ -33,7 +35,78 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.serveSQL(w, r, app)
 		return
 	}
+	if app, ok := strings.CutSuffix(ref, "/blobs"); ok {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			s.writeJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		s.serveBlobUpload(w, r, app)
+		return
+	}
+	if app, hash, ok := splitBlobPath(ref); ok {
+		if r.Method != http.MethodDelete {
+			w.Header().Set("Allow", http.MethodDelete)
+			s.writeJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		s.serveBlobDelete(w, r, app, hash)
+		return
+	}
 	s.writeJSON(w, http.StatusNotFound, "not found")
+}
+
+func splitBlobPath(ref string) (app, hash string, ok bool) {
+	const marker = "/blobs/"
+	index := strings.LastIndex(ref, marker)
+	if index <= 0 {
+		return "", "", false
+	}
+	app = ref[:index]
+	hash = ref[index+len(marker):]
+	if !blobs.ValidHash(hash) {
+		return "", "", false
+	}
+	return app, hash, true
+}
+
+func (s *Server) serveBlobUpload(w http.ResponseWriter, r *http.Request, app string) {
+	if _, err := s.pagePath(core.KindApps, app); err != nil {
+		s.writeJSON(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !sameOrigin(r) {
+		s.writeJSON(w, http.StatusForbidden, "forbidden origin")
+		return
+	}
+	hash, err := s.blobs.Put(app, r.Body, r.Header.Get("Content-Type"))
+	if err != nil {
+		log.Printf("store blob for %s: %v", app, err)
+		s.writeJSON(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.writeJSONValue(w, http.StatusOK, map[string]string{"hash": hash})
+}
+
+func (s *Server) serveBlobDelete(w http.ResponseWriter, r *http.Request, app, hash string) {
+	if _, err := s.pagePath(core.KindApps, app); err != nil {
+		s.writeJSON(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !sameOrigin(r) {
+		s.writeJSON(w, http.StatusForbidden, "forbidden origin")
+		return
+	}
+	if err := s.blobs.Delete(app, hash); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			s.writeJSON(w, http.StatusNotFound, "not found")
+			return
+		}
+		log.Printf("delete blob for %s: %v", app, err)
+		s.writeJSON(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.writeJSONValue(w, http.StatusOK, map[string]string{"hash": hash})
 }
 
 func (s *Server) serveSQL(w http.ResponseWriter, r *http.Request, app string) {

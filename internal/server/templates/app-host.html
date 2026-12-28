@@ -18,6 +18,10 @@ addEventListener("message", async (e) => {
     url += "/blobs";
     init = { method: "POST", body: e.data.blob };
   } else if (e.data.type === "tinyapps:delete-blob") {
+    if (!/^[0-9a-f]{64}$/.test(e.data.hash)) {
+      frame.contentWindow.postMessage({ type: "tinyapps:result", id, error: "invalid blob hash" }, "*");
+      return;
+    }
     url += "/blobs/" + e.data.hash;
     init = { method: "DELETE" };
   } else return;

@@ -22,4 +22,4 @@ test-browser:
 test-browser-go:
 	test -x .venv-test/bin/python || python3 -m venv .venv-test
 	.venv-test/bin/pip install -q playwright
-	TINYAPPS_BROWSER_PYTHON=$(CURDIR)/.venv-test/bin/python go test ./testharness -run TestBrowserSQL -v
+	TINYAPPS_BROWSER_PYTHON=$(CURDIR)/.venv-test/bin/python go test ./testharness -run TestBrowserSDK -v
