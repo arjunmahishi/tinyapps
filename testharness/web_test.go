@@ -2,6 +2,7 @@ package testharness
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -9,12 +10,14 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
 	_ "modernc.org/sqlite"
 )
 
@@ -952,16 +955,14 @@ func TestBlobRoutesAndOriginPolicy(t *testing.T) {
 }
 
 func TestBrowserSDK(t *testing.T) {
-	python := os.Getenv("TINYAPPS_BROWSER_PYTHON")
-	if python == "" {
-		t.Skip("set TINYAPPS_BROWSER_PYTHON (or run make test-browser-go) to run the browser check")
+	if os.Getenv("TINYAPPS_TEST_BROWSER") != "1" {
+		t.Skip("run make test-browser-go to run the browser check")
 	}
 	server := startServer(t)
 	seedPage(t, server, "apps", "sqlapp", `<!doctype html>
 <meta charset="utf-8">
-<output id="out">pending</output>
 <script>
-const out = document.querySelector("#out");
+const report = output => parent.postMessage({ sdkTestOutput: output }, "*");
 (async () => {
   try {
     await app.sql("CREATE TABLE notes(body TEXT)");
@@ -983,55 +984,69 @@ const out = document.querySelector("#out");
       document.body.append(img);
     });
     const deleted = await app.deleteBlob(hash);
-    out.textContent = JSON.stringify({ rows, hash, width: img.naturalWidth, deleted, invalidDelete });
+    report(JSON.stringify({ rows, hash, width: img.naturalWidth, deleted, invalidDelete }));
   } catch (err) {
-    out.textContent = "error: " + err.message;
+    report("error: " + err.message);
   }
 })();
 </script>`)
 
-	const script = `
-import json
-import re
-import sys
-from playwright.sync_api import expect, sync_playwright
+	ctx, cancel := chromedp.NewContext(t.Context(), chromedp.WithErrorf(t.Logf))
+	defer cancel()
+	ctx, timeout := context.WithTimeout(ctx, 20*time.Second)
+	defer timeout()
 
-with sync_playwright() as p, p.chromium.launch(channel="chrome") as browser:
-    page = browser.new_page()
-    log = []
-    page.on("console", lambda m: log.append(f"console {m.type}: {m.text}"))
-    page.on("pageerror", lambda e: log.append(f"page error: {e}"))
-    page.on("requestfailed", lambda r: log.append(f"request failed: {r.url} {r.failure}"))
-    page.goto(sys.argv[1] + "/apps/sqlapp")
-    frame = page.frame_locator("iframe")
-    out = frame.locator("#out")
-    try:
-        expect(out).not_to_have_text("pending", timeout=5000)
-    except AssertionError:
-        raise AssertionError(f"app output: {out.text_content()!r}\n" + "\n".join(log))
-    text = out.text_content()
-    try:
-        result = json.loads(text)
-    except ValueError:
-        raise AssertionError(f"app output: {text!r}\n" + "\n".join(log))
-    expected = [{"body": "hello from browser", "echo": 42}]
-    if result["rows"] != expected:
-        raise AssertionError(f"SQL result = {result['rows']!r}, want {expected!r}\n" + "\n".join(log))
-    if not re.fullmatch(r"[0-9a-f]{64}", result["hash"]):
-        raise AssertionError(f"blob hash = {result['hash']!r}\n" + "\n".join(log))
-    if result["deleted"] != result["hash"]:
-        raise AssertionError(f"deleteBlob returned {result['deleted']!r}\n" + "\n".join(log))
-    if result["invalidDelete"] != "invalid blob hash":
-        raise AssertionError(f"invalid delete error = {result['invalidDelete']!r}\n" + "\n".join(log))
-    if result["width"] != 1:
-        raise AssertionError(f"blob image width = {result['width']!r}\n" + "\n".join(log))
-    deleted = page.request.get(sys.argv[1] + "/apps/sqlapp/blobs/" + result["hash"])
-    if deleted.status != 404:
-        raise AssertionError(f"deleted blob status = {deleted.status}\n" + "\n".join(log))
-`
-	command := exec.Command(python, "-c", script, server.BaseURL)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("browser check failed: %v\n%s", err, output)
+	// Install the test listener before navigation. The sandboxed iframe has
+	// an opaque origin, so the fixture reports its result via postMessage.
+	if _, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `if (window === window.top) {
+  addEventListener("message", (event) => {
+    if (event.source === document.querySelector("iframe")?.contentWindow &&
+        typeof event.data?.sdkTestOutput === "string") {
+      window.sdkTestOutput = event.data.sdkTestOutput;
+    }
+  });
+}`,
+	}); err != nil {
+		t.Fatalf("install browser test listener: %v", err)
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Navigate(server.BaseURL+"/apps/sqlapp")); err != nil {
+		t.Fatalf("open app in Chrome: %v", err)
+	}
+	output, err := chromedp.Run(ctx, chromedp.Poll[string]("window.sdkTestOutput", chromedp.WithPollingTimeout(5*time.Second)))
+	if err != nil {
+		t.Fatalf("wait for app output: %v", err)
+	}
+	type note struct {
+		Body string `json:"body"`
+		Echo int    `json:"echo"`
+	}
+	var result struct {
+		Rows          []note `json:"rows"`
+		Hash          string `json:"hash"`
+		Width         int    `json:"width"`
+		Deleted       string `json:"deleted"`
+		InvalidDelete string `json:"invalidDelete"`
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		t.Fatalf("invalid app output %q: %v", output, err)
+	}
+	want := note{Body: "hello from browser", Echo: 42}
+	if len(result.Rows) != 1 || result.Rows[0] != want {
+		t.Errorf("SQL rows = %+v, want [%+v]", result.Rows, want)
+	}
+	hash, err := hex.DecodeString(result.Hash)
+	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != result.Hash {
+		t.Fatalf("invalid blob hash %q", result.Hash)
+	}
+	if result.Deleted != result.Hash || result.InvalidDelete != "invalid blob hash" {
+		t.Errorf("deleteBlob returned %q, invalid delete error %q", result.Deleted, result.InvalidDelete)
+	}
+	if result.Width != 1 {
+		t.Errorf("blob image width = %d, want 1", result.Width)
+	}
+	if status := server.Get(t, "/apps/sqlapp/blobs/"+result.Hash).Status; status != http.StatusNotFound {
+		t.Errorf("deleted blob status = %d, want 404", status)
 	}
 
 	database, err := sql.Open("sqlite", filepath.Join(server.Home, "data", "sqlapp.sqlite"))

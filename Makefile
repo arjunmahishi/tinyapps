@@ -1,25 +1,13 @@
-# Runs a tool from a PyPI package in a throwaway env: uvx if installed, else pipx.
-RUN = $(if $(shell command -v uvx),uvx --from,pipx run --spec)
+.PHONY: build build-linux
+build:
+	mkdir -p dist
+	CGO_ENABLED=0 go build -o dist/tinyapps ./cmd/tinyapps
 
-.PHONY: release
-release:
-	@test -z "$$(git status --porcelain)" || { echo "release: commit or stash your changes first"; exit 1; }
-	python3 -m unittest test_server
-	rm -rf build dist
-	$(RUN) build pyproject-build
-	$(RUN) twine twine check dist/*
-	$(RUN) twine twine upload dist/*
+build-linux:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/tinyapps-linux-amd64 ./cmd/tinyapps
 
-# End-to-end test in the installed Google Chrome; Playwright lives in a throwaway venv.
-.PHONY: test-browser
-test-browser:
-	python3 -m venv .venv-test
-	.venv-test/bin/pip install -q playwright
-	.venv-test/bin/python -m unittest test_browser
-
-# The same browser check against the Go executable.
+# End-to-end test in the installed Google Chrome.
 .PHONY: test-browser-go
 test-browser-go:
-	test -x .venv-test/bin/python || python3 -m venv .venv-test
-	.venv-test/bin/pip install -q playwright
-	TINYAPPS_BROWSER_PYTHON=$(CURDIR)/.venv-test/bin/python go test ./testharness -run TestBrowserSDK -v
+	TINYAPPS_TEST_BROWSER=1 go test ./testharness -run '^TestBrowserSDK$$' -count=1 -v

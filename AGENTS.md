@@ -18,9 +18,8 @@ is impractical to cover through the executable: name and path validation,
 single-statement SQL enforcement, and per-connection `ATTACH`/`DETACH` denial.
 Keep those cases focused. Cover config, startup failures, routes, headers, SQL
 bindings and results, WAL behavior, and blobs through integration tests.
-- Test the Go implementation against its intended behavior as a greenfield
-project. Do not run, import, or compare against the Python implementation as a
-test oracle or fixture. Leave the existing Python tests intact for rollback.
+- Test the service against its intended behavior, not against another
+implementation as an oracle or fixture.
 - Each slice adds or extends integration coverage for the behavior it
 introduces. Run the relevant focused tests before handing off for review.
 

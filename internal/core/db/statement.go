@@ -8,10 +8,9 @@ import (
 )
 
 var (
-	// ErrMultipleStatements matches the error Python's sqlite3 raises when
-	// execute() receives more than one statement.
+	// ErrMultipleStatements reports a query with more than one statement.
 	ErrMultipleStatements = errors.New("You can only execute one statement at a time.")
-	// ErrNullCharacter matches Python's sqlite3 error for queries with NUL.
+	// ErrNullCharacter reports a query containing a NUL byte.
 	ErrNullCharacter = errors.New("the query contains a null character")
 )
 
