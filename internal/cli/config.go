@@ -1,0 +1,60 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Config holds the server settings read from the environment.
+type Config struct {
+	Home  string
+	Host  string
+	Port  int
+	Hosts []string
+}
+
+// LoadConfig reads the tinyapps environment settings and applies defaults.
+func LoadConfig() (Config, error) {
+	home, ok := os.LookupEnv("TINYAPPS_HOME")
+	if !ok {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return Config{}, fmt.Errorf("determine home directory: %w", err)
+		}
+		home = filepath.Join(userHome, "tinyapps")
+	} else {
+		home = filepath.Clean(home)
+	}
+
+	portText, ok := os.LookupEnv("TINYAPPS_PORT")
+	if !ok {
+		portText = "8080"
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portText))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid TINYAPPS_PORT %q: %w", portText, err)
+	}
+
+	host, ok := os.LookupEnv("TINYAPPS_HOST")
+	if !ok {
+		host = "0.0.0.0"
+	}
+
+	var hosts []string
+	for entry := range strings.SplitSeq(os.Getenv("TINYAPPS_HOSTS"), ",") {
+		host := strings.ToLower(strings.TrimSpace(entry))
+		if host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+
+	return Config{
+		Home:  home,
+		Host:  host,
+		Port:  port,
+		Hosts: hosts,
+	}, nil
+}
