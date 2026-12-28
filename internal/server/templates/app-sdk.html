@@ -1,0 +1,33 @@
+<script>
+window.app = (() => {
+  let next = 0;
+  const pending = new Map();
+  addEventListener("message", (e) => {
+    if (e.source !== parent || !e.data || e.data.type !== "tinyapps:result") return;
+    const p = pending.get(e.data.id);
+    if (!p) return;
+    pending.delete(e.data.id);
+    if (e.data.error) p.reject(new Error(e.data.error));
+    else p.resolve(e.data.result);
+  });
+  return {
+    name: {{.Name}},
+    send(msg) {
+      return new Promise((resolve, reject) => {
+        const id = ++next;
+        pending.set(id, { resolve, reject });
+        parent.postMessage({ id, ...msg }, "*");
+      });
+    },
+    sql(sql, params = []) {
+      return this.send({ type: "tinyapps:sql", sql, params });
+    },
+    putBlob(blob) {
+      return this.send({ type: "tinyapps:put-blob", blob });
+    },
+    deleteBlob(hash) {
+      return this.send({ type: "tinyapps:delete-blob", hash });
+    },
+  };
+})();
+</script>

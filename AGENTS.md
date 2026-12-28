@@ -28,7 +28,8 @@ introduces. Run the relevant focused tests before handing off for review.
 
 - Use an imperative `<subsystem>: <summary>` subject. Aim for 50 characters
   and keep it within 72. Omit the trailing period.
-- If a body is needed, separate it from the subject with a blank line and
-  hard-wrap prose at 72 columns. Leave URLs and other unbreakable text intact.
 - State what changed and why. Include context or trade-offs that aren't
   obvious from the diff. Omit test results and session narration.
+- Before reporting a commit, verify the subject and every body line are within
+72 columns, for example: `jj log -r @- --no-graph -T 'description' | awk 'length($0) > 72 { print NR ": " length($0) }'`
+(URLs are the only allowed exception). Amend the description immediately if any line is too long.

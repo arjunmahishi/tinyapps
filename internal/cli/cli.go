@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/arjunmahishi/tinyapps/internal/core"
+	"github.com/arjunmahishi/tinyapps/internal/server"
 )
 
 // Run executes the tinyapps command-line entry point.
@@ -42,8 +43,10 @@ func serve(config Config) error {
 	}
 	fmt.Printf("tinyapps serving %s on :%d\n", config.Home, config.Port)
 
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
-	})
+	handler, err := server.New(config.Home, config.Hosts)
+	if err != nil {
+		return err
+	}
+	defer handler.Close()
 	return http.Serve(listener, handler)
 }

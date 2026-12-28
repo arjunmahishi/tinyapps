@@ -202,6 +202,10 @@ func (s *Server) Request(t *testing.T, method, path string, body []byte, headers
 		t.Fatal(err)
 	}
 	for key, value := range headers {
+		if strings.EqualFold(key, "Host") {
+			request.Host = value
+			continue
+		}
 		request.Header.Set(key, value)
 	}
 	client := &http.Client{

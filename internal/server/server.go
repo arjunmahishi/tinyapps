@@ -1,0 +1,126 @@
+// Package server provides tinyapps HTTP routing and page serving.
+package server
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+//go:embed templates/*.html
+var templateFiles embed.FS
+
+// Server serves the tinyapps library, artifact pages, and app host/frame pages.
+type Server struct {
+	home    string
+	hosts   map[string]struct{}
+	web     *os.Root
+	library *template.Template
+	host    *template.Template
+	sdk     *template.Template
+	mux     *http.ServeMux
+}
+
+// New creates the tinyapps web server for home and accepted host names.
+func New(home string, hosts []string) (*Server, error) {
+	web, err := os.OpenRoot(filepath.Join(home, "web"))
+	if err != nil {
+		return nil, fmt.Errorf("open web root: %w", err)
+	}
+	allowed := map[string]struct{}{"localhost": {}}
+	for _, host := range hosts {
+		allowed[strings.ToLower(host)] = struct{}{}
+	}
+	templates, err := template.ParseFS(templateFiles, "templates/*.html")
+	if err != nil {
+		web.Close()
+		return nil, fmt.Errorf("parse templates: %w", err)
+	}
+	s := &Server{
+		home:    home,
+		hosts:   allowed,
+		web:     web,
+		library: templates.Lookup("library.html"),
+		host:    templates.Lookup("app-host.html"),
+		sdk:     templates.Lookup("app-sdk.html"),
+		mux:     http.NewServeMux(),
+	}
+	s.mux.HandleFunc("GET /{$}", s.serveLibrary)
+	s.mux.HandleFunc("GET /apps", s.serveLibrary)
+	s.mux.HandleFunc("GET /artifacts", s.serveLibrary)
+	s.mux.HandleFunc("GET /artifacts/{ref...}", s.serveArtifact)
+	s.mux.HandleFunc("GET /apps/{ref...}", s.serveApp)
+	return s, nil
+}
+
+// Close releases the rooted web filesystem.
+func (s *Server) Close() error {
+	return s.web.Close()
+}
+
+// ServeHTTP validates the Host header and dispatches page routes.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.hostAllowed(r.Host) {
+		s.writeJSON(w, http.StatusForbidden, "unknown host")
+		return
+	}
+	if strings.Contains(r.URL.EscapedPath(), "%") {
+		s.writeJSON(w, http.StatusNotFound, "not found")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) hostAllowed(host string) bool {
+	if host == "" || strings.ContainsAny(host, "/ \t\r\n@") {
+		return false
+	}
+	parsed, err := url.Parse("//" + host)
+	if err != nil || parsed.Host != host || parsed.User != nil || parsed.Path != "" {
+		return false
+	}
+	name := parsed.Hostname()
+	if name == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return true
+	}
+	_, ok := s.hosts[strings.ToLower(name)]
+	return ok
+}
+
+func writePage(w http.ResponseWriter, status int, body []byte, csp string) {
+	header := w.Header()
+	header.Set("Content-Type", "text/html; charset=utf-8")
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	if csp != "" {
+		header.Set("Content-Security-Policy", csp)
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, status int, message string) {
+	body, _ := json.Marshal(map[string]string{"error": message})
+	header := w.Header()
+	header.Set("Content-Type", "application/json")
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) writeServerError(w http.ResponseWriter, err error) {
+	log.Printf("render error: %v", err)
+	s.writeJSON(w, http.StatusInternalServerError, "internal error")
+}
