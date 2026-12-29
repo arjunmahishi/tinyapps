@@ -3,17 +3,22 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
+var basePathPattern = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
 // Config holds the server settings read from the environment.
 type Config struct {
-	Home  string
-	Host  string
-	Port  int
-	Hosts []string
+	Home     string
+	Host     string
+	Port     int
+	Hosts    []string
+	BasePath string
 }
 
 func resolveHome() (string, error) {
@@ -57,10 +62,16 @@ func LoadConfig() (Config, error) {
 		}
 	}
 
+	basePath := os.Getenv("TINYAPPS_BASE_PATH")
+	if basePath != "" && (!basePathPattern.MatchString(basePath) || path.Clean(basePath) != basePath) {
+		return Config{}, fmt.Errorf("invalid TINYAPPS_BASE_PATH %q: expected a clean URL path such as /tinyapps", basePath)
+	}
+
 	return Config{
-		Home:  home,
-		Host:  host,
-		Port:  port,
-		Hosts: hosts,
+		Home:     home,
+		Host:     host,
+		Port:     port,
+		Hosts:    hosts,
+		BasePath: basePath,
 	}, nil
 }

@@ -121,7 +121,7 @@ func (s *Server) serveHost(w http.ResponseWriter, ref string) {
 		Ref     string
 		API     string
 		Sandbox string
-	}{Ref: ref, API: "/api/apps/" + ref, Sandbox: sandbox})
+	}{Ref: ref, API: s.basePath + "/api/apps/" + ref, Sandbox: sandbox})
 	if err != nil {
 		s.writeServerError(w, err)
 		return

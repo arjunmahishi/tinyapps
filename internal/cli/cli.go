@@ -190,7 +190,7 @@ func serve(config Config) error {
 	}
 	fmt.Printf("tinyapps serving %s on :%d\n", config.Home, config.Port)
 
-	handler, err := server.New(config.Home, config.Hosts)
+	handler, err := server.New(config.Home, config.Hosts, config.BasePath)
 	if err != nil {
 		return err
 	}

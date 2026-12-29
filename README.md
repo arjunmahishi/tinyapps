@@ -71,6 +71,7 @@ cannot call `/api`.
 | `TINYAPPS_HOST` | `0.0.0.0` | Network interface to bind |
 | `TINYAPPS_PORT` | `8080` | Port to listen on |
 | `TINYAPPS_HOSTS` | *(empty)* | Comma-separated hostnames to accept in the `Host` header |
+| `TINYAPPS_BASE_PATH` | *(empty)* | URL path prefix, e.g. `/tinyapps`; empty serves at `/` |
 
 `TINYAPPS_HOST` controls which network interface the server binds to;
 `TINYAPPS_HOSTS` controls which hostnames it answers. IP addresses and
@@ -91,6 +92,24 @@ SQL and blob requests.
 | `tinyapps version` | Show the release tag or `dev`, plus the short commit hash and UTC commit date when available |
 | `tinyapps --help` | List available commands |
 | `tinyapps <command> --help` | Show usage for a command |
+
+### Serving under a Caddy path prefix
+
+Set `TINYAPPS_BASE_PATH=/tinyapps` and include the public hostname in
+`TINYAPPS_HOSTS`. Inside the existing Caddy site block, add:
+
+```caddyfile
+@tinyapps path /tinyapps /tinyapps/*
+handle @tinyapps {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Use the port tinyapps listens on. Forward the path unchanged: don't use
+`handle_path`, which strips the prefix. Open `/tinyapps/` for the library.
+The configured prefix must start with `/` and have no trailing slash; it is a
+path, not a full URL. Old, unprefixed URLs no longer work, and any such URLs
+hard-coded in app or artifact HTML must be updated. Files and data stay put.
 
 ## How it works
 

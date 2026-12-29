@@ -73,12 +73,28 @@ func TestStartupPreservesExistingContent(t *testing.T) {
 	}
 }
 
-func TestInvalidPortExitsWithError(t *testing.T) {
-	result := runProcess(t, 5*time.Second, map[string]string{
-		"TINYAPPS_HOME": filepath.Join(t.TempDir(), "home"),
-		"TINYAPPS_PORT": "not-a-port",
-	})
-	assertFailed(t, result)
+func TestInvalidConfigExitsWithError(t *testing.T) {
+	for _, tt := range []struct{ name, key, value string }{
+		{"port", "TINYAPPS_PORT", "not-a-port"},
+		{"relative", "TINYAPPS_BASE_PATH", "tinyapps"},
+		{"trailing slash", "TINYAPPS_BASE_PATH", "/tinyapps/"},
+		{"double slash", "TINYAPPS_BASE_PATH", "//tinyapps"},
+		{"dot segment", "TINYAPPS_BASE_PATH", "/apps/../tinyapps"},
+		{"encoded slash", "TINYAPPS_BASE_PATH", "/tiny%2Fapps"},
+		{"full URL", "TINYAPPS_BASE_PATH", "https://example.com/tinyapps"},
+		{"query", "TINYAPPS_BASE_PATH", "/tinyapps?query"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := runProcess(t, 5*time.Second, map[string]string{
+				"TINYAPPS_HOME": filepath.Join(t.TempDir(), "home"),
+				tt.key:          tt.value,
+			})
+			assertFailed(t, result)
+			if !strings.Contains(result.Stderr, tt.key) {
+				t.Errorf("startup error does not mention %s: %q", tt.key, result.Stderr)
+			}
+		})
+	}
 }
 
 func TestInvalidHomeExitsWithError(t *testing.T) {

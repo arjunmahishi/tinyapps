@@ -29,6 +29,7 @@ var brandIcon []byte
 // Server serves the tinyapps library, artifact pages, and app host/frame pages.
 type Server struct {
 	home       string
+	basePath   string
 	hosts      map[string]struct{}
 	web        *os.Root
 	blobs      blobs.Store
@@ -39,8 +40,8 @@ type Server struct {
 	mux        *http.ServeMux
 }
 
-// New creates the tinyapps web server for home and accepted host names.
-func New(home string, hosts []string) (*Server, error) {
+// New creates the tinyapps web server at a validated base path.
+func New(home string, hosts []string, basePath string) (*Server, error) {
 	web, err := os.OpenRoot(filepath.Join(home, "web"))
 	if err != nil {
 		return nil, fmt.Errorf("open web root: %w", err)
@@ -54,7 +55,9 @@ func New(home string, hosts []string) (*Server, error) {
 		web.Close()
 		return nil, fmt.Errorf("open blob root: %w", err)
 	}
-	templates, err := template.ParseFS(templateFiles, "templates/*.html")
+	templates, err := template.New("").Funcs(template.FuncMap{
+		"basePath": func() string { return basePath },
+	}).ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
 		_ = closeBlobs()
 		web.Close()
@@ -62,6 +65,7 @@ func New(home string, hosts []string) (*Server, error) {
 	}
 	s := &Server{
 		home:       home,
+		basePath:   basePath,
 		hosts:      allowed,
 		web:        web,
 		blobs:      blobStore,
@@ -71,13 +75,13 @@ func New(home string, hosts []string) (*Server, error) {
 		sdk:        templates.Lookup("app-sdk.html"),
 		mux:        http.NewServeMux(),
 	}
-	s.mux.HandleFunc("GET /{$}", s.serveLibrary)
-	s.mux.HandleFunc("GET /favicon.svg", serveBrandIcon)
-	s.mux.HandleFunc("GET /apps", s.serveLibrary)
-	s.mux.HandleFunc("GET /artifacts", s.serveLibrary)
-	s.mux.HandleFunc("GET /artifacts/{ref...}", s.serveArtifact)
-	s.mux.HandleFunc("GET /apps/{ref...}", s.serveApp)
-	s.mux.HandleFunc("/api/apps/{ref...}", s.serveAPI)
+	s.mux.HandleFunc("GET "+basePath+"/{$}", s.serveLibrary)
+	s.mux.HandleFunc("GET "+basePath+"/favicon.svg", serveBrandIcon)
+	s.mux.HandleFunc("GET "+basePath+"/apps", s.serveLibrary)
+	s.mux.HandleFunc("GET "+basePath+"/artifacts", s.serveLibrary)
+	s.mux.HandleFunc("GET "+basePath+"/artifacts/{ref...}", s.serveArtifact)
+	s.mux.HandleFunc("GET "+basePath+"/apps/{ref...}", s.serveApp)
+	s.mux.HandleFunc(basePath+"/api/apps/{ref...}", s.serveAPI)
 	return s, nil
 }
 

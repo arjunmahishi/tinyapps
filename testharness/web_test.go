@@ -164,37 +164,82 @@ func TestArtifactServedWithoutWrapper(t *testing.T) {
 }
 
 func TestAppHostAndFrameRoutes(t *testing.T) {
-	server := startServer(t)
-	seedPage(t, server, "apps", "todo", "<p>todo</p>")
-	seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
+	for name, prefix := range map[string]string{"root": "", "prefix": "/services/tinyapps"} {
+		t.Run(name, func(t *testing.T) {
+			server := launchServer(t, map[string]string{
+				"TINYAPPS_HOME":      filepath.Join(t.TempDir(), "home"),
+				"TINYAPPS_HOST":      "127.0.0.1",
+				"TINYAPPS_PORT":      strconv.Itoa(freePort(t)),
+				"TINYAPPS_BASE_PATH": prefix,
+			})
+			seedPage(t, server, "apps", "career/tracker", "<p>tracker</p>")
 
-	host := server.Get(t, "/apps/career/tracker")
-	if host.Status != 200 {
-		t.Fatalf("host status = %d", host.Status)
-	}
-	assertHeaders(t, host, "frame-ancestors 'none'")
-	body := string(host.Body)
-	for _, expected := range []string{
-		`<iframe sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="/apps/career/tracker/frame"></iframe>`,
-		`const api = "/api/apps/career/tracker";`,
-		`<title>career/tracker</title>`,
-		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
-	} {
-		if !strings.Contains(body, expected) {
-			t.Errorf("host page missing %q", expected)
-		}
-	}
+			host := server.Get(t, prefix+"/apps/career/tracker")
+			if host.Status != 200 {
+				t.Fatalf("host status = %d", host.Status)
+			}
+			assertHeaders(t, host, "frame-ancestors 'none'")
+			body := string(host.Body)
+			for _, expected := range []string{
+				`<iframe sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="` + prefix + `/apps/career/tracker/frame"></iframe>`,
+				`const api = "` + prefix + `/api/apps/career/tracker";`,
+				`<title>career/tracker</title>`,
+				`<link rel="icon" type="image/svg+xml" href="` + prefix + `/favicon.svg">`,
+			} {
+				if !strings.Contains(body, expected) {
+					t.Errorf("host page missing %q", expected)
+				}
+			}
 
-	frame := server.Get(t, "/apps/todo/frame")
-	if frame.Status != 200 {
-		t.Fatalf("frame status = %d", frame.Status)
-	}
-	assertHeaders(t, frame, "sandbox allow-scripts allow-downloads; connect-src 'none'; form-action 'none'")
-	body = string(frame.Body)
-	for _, expected := range []string{`name: "todo"`, `<p>todo</p>`, `window.app`} {
-		if !strings.Contains(body, expected) {
-			t.Errorf("frame missing %q", expected)
-		}
+			frame := server.Get(t, prefix+"/apps/career/tracker/frame")
+			if frame.Status != 200 {
+				t.Fatalf("frame status = %d", frame.Status)
+			}
+			assertHeaders(t, frame, "sandbox allow-scripts allow-downloads; connect-src 'none'; form-action 'none'")
+			body = string(frame.Body)
+			for _, expected := range []string{`name: "career/tracker"`, `<p>tracker</p>`, `window.app`} {
+				if !strings.Contains(body, expected) {
+					t.Errorf("frame missing %q", expected)
+				}
+			}
+
+			if prefix == "" {
+				return
+			}
+			artifact := `<h1>map</h1>`
+			seedPage(t, server, "artifacts", "career/eu/map", artifact)
+			for _, suffix := range []string{"/", "/apps", "/artifacts"} {
+				library := server.Get(t, prefix+suffix)
+				if library.Status != http.StatusOK {
+					t.Fatalf("library %s status = %d", suffix, library.Status)
+				}
+				for _, link := range []string{
+					`class="brand" href="` + prefix + `/"`,
+					`rel="icon" type="image/svg+xml" href="` + prefix + `/favicon.svg"`,
+					`class="brand-mark" src="` + prefix + `/favicon.svg"`,
+					`href="` + prefix + `/apps/career/tracker"`,
+					`href="` + prefix + `/artifacts/career/eu/map"`,
+				} {
+					if !bytes.Contains(library.Body, []byte(link)) {
+						t.Errorf("library %s missing %s", suffix, link)
+					}
+				}
+			}
+			if res := server.Get(t, prefix+"/artifacts/career/eu/map"); res.Status != http.StatusOK || string(res.Body) != artifact {
+				t.Errorf("artifact status = %d, body = %q", res.Status, res.Body)
+			}
+			if res := server.Get(t, prefix+"/favicon.svg"); res.Status != http.StatusOK || res.Header.Get("Content-Type") != "image/svg+xml" || !bytes.HasPrefix(res.Body, []byte("<svg ")) {
+				t.Errorf("favicon status = %d, headers = %v", res.Status, res.Header)
+			}
+			if res := server.Get(t, prefix+"?view=all"); (res.Status != http.StatusTemporaryRedirect && res.Status != http.StatusMovedPermanently) || res.Header.Get("Location") != prefix+"/?view=all" {
+				t.Errorf("mount redirect status = %d, Location = %q", res.Status, res.Header.Get("Location"))
+			}
+			for _, route := range []string{"/", "/favicon.svg", "/apps/career/tracker", "/artifacts/career/eu/map", "/api/apps/career/tracker/sql", prefix + "-other/"} {
+				if res := server.Get(t, route); res.Status != http.StatusNotFound {
+					t.Errorf("GET %s = %d, want 404", route, res.Status)
+				}
+			}
+		})
 	}
 }
 
@@ -1017,8 +1062,15 @@ func TestBrowserSDK(t *testing.T) {
 	if os.Getenv("TINYAPPS_TEST_BROWSER") != "1" {
 		t.Skip("run make test-browser-go to run the browser check")
 	}
-	server := startServer(t)
-	seedPage(t, server, "apps", "sqlapp", `<!doctype html>
+	for name, prefix := range map[string]string{"root": "", "prefix": "/tinyapps"} {
+		t.Run(name, func(t *testing.T) {
+			server := launchServer(t, map[string]string{
+				"TINYAPPS_HOME":      filepath.Join(t.TempDir(), "home"),
+				"TINYAPPS_HOST":      "127.0.0.1",
+				"TINYAPPS_PORT":      strconv.Itoa(freePort(t)),
+				"TINYAPPS_BASE_PATH": prefix,
+			})
+			seedPage(t, server, "apps", "sqlapp", `<!doctype html>
 <meta charset="utf-8">
 <script>
 const report = output => parent.postMessage({ sdkTestOutput: output }, "*");
@@ -1039,7 +1091,7 @@ const report = output => parent.postMessage({ sdkTestOutput: output }, "*");
     await new Promise((resolve, reject) => {
       img.onload = resolve;
       img.onerror = () => reject(new Error("blob image failed"));
-      img.src = "/apps/sqlapp/blobs/" + hash;
+      img.src = "blobs/" + hash;
       document.body.append(img);
     });
     const deleted = await app.deleteBlob(hash);
@@ -1050,15 +1102,15 @@ const report = output => parent.postMessage({ sdkTestOutput: output }, "*");
 })();
 </script>`)
 
-	ctx, cancel := chromedp.NewContext(t.Context(), chromedp.WithErrorf(t.Logf))
-	defer cancel()
-	ctx, timeout := context.WithTimeout(ctx, 20*time.Second)
-	defer timeout()
+			ctx, cancel := chromedp.NewContext(t.Context(), chromedp.WithErrorf(t.Logf))
+			defer cancel()
+			ctx, timeout := context.WithTimeout(ctx, 20*time.Second)
+			defer timeout()
 
-	// Install the test listener before navigation. The sandboxed iframe has
-	// an opaque origin, so the fixture reports its result via postMessage.
-	if _, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
-		Source: `if (window === window.top) {
+			// Install the test listener before navigation. The sandboxed iframe has
+			// an opaque origin, so the fixture reports its result via postMessage.
+			if _, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+				Source: `if (window === window.top) {
   addEventListener("message", (event) => {
     if (event.source === document.querySelector("iframe")?.contentWindow &&
         typeof event.data?.sdkTestOutput === "string") {
@@ -1066,58 +1118,60 @@ const report = output => parent.postMessage({ sdkTestOutput: output }, "*");
     }
   });
 }`,
-	}); err != nil {
-		t.Fatalf("install browser test listener: %v", err)
-	}
-	if _, err := chromedp.Run(ctx, chromedp.Navigate(server.BaseURL+"/apps/sqlapp")); err != nil {
-		t.Fatalf("open app in Chrome: %v", err)
-	}
-	output, err := chromedp.Run(ctx, chromedp.Poll[string]("window.sdkTestOutput", chromedp.WithPollingTimeout(5*time.Second)))
-	if err != nil {
-		t.Fatalf("wait for app output: %v", err)
-	}
-	type note struct {
-		Body string `json:"body"`
-		Echo int    `json:"echo"`
-	}
-	var result struct {
-		Rows          []note `json:"rows"`
-		Hash          string `json:"hash"`
-		Width         int    `json:"width"`
-		Deleted       string `json:"deleted"`
-		InvalidDelete string `json:"invalidDelete"`
-	}
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("invalid app output %q: %v", output, err)
-	}
-	want := note{Body: "hello from browser", Echo: 42}
-	if len(result.Rows) != 1 || result.Rows[0] != want {
-		t.Errorf("SQL rows = %+v, want [%+v]", result.Rows, want)
-	}
-	hash, err := hex.DecodeString(result.Hash)
-	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != result.Hash {
-		t.Fatalf("invalid blob hash %q", result.Hash)
-	}
-	if result.Deleted != result.Hash || result.InvalidDelete != "invalid blob hash" {
-		t.Errorf("deleteBlob returned %q, invalid delete error %q", result.Deleted, result.InvalidDelete)
-	}
-	if result.Width != 1 {
-		t.Errorf("blob image width = %d, want 1", result.Width)
-	}
-	if status := server.Get(t, "/apps/sqlapp/blobs/"+result.Hash).Status; status != http.StatusNotFound {
-		t.Errorf("deleted blob status = %d, want 404", status)
-	}
+			}); err != nil {
+				t.Fatalf("install browser test listener: %v", err)
+			}
+			if _, err := chromedp.Run(ctx, chromedp.Navigate(server.BaseURL+prefix+"/apps/sqlapp")); err != nil {
+				t.Fatalf("open app in Chrome: %v", err)
+			}
+			output, err := chromedp.Run(ctx, chromedp.Poll[string]("window.sdkTestOutput", chromedp.WithPollingTimeout(5*time.Second)))
+			if err != nil {
+				t.Fatalf("wait for app output: %v", err)
+			}
+			type note struct {
+				Body string `json:"body"`
+				Echo int    `json:"echo"`
+			}
+			var result struct {
+				Rows          []note `json:"rows"`
+				Hash          string `json:"hash"`
+				Width         int    `json:"width"`
+				Deleted       string `json:"deleted"`
+				InvalidDelete string `json:"invalidDelete"`
+			}
+			if err := json.Unmarshal([]byte(output), &result); err != nil {
+				t.Fatalf("invalid app output %q: %v", output, err)
+			}
+			want := note{Body: "hello from browser", Echo: 42}
+			if len(result.Rows) != 1 || result.Rows[0] != want {
+				t.Errorf("SQL rows = %+v, want [%+v]", result.Rows, want)
+			}
+			hash, err := hex.DecodeString(result.Hash)
+			if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != result.Hash {
+				t.Fatalf("invalid blob hash %q", result.Hash)
+			}
+			if result.Deleted != result.Hash || result.InvalidDelete != "invalid blob hash" {
+				t.Errorf("deleteBlob returned %q, invalid delete error %q", result.Deleted, result.InvalidDelete)
+			}
+			if result.Width != 1 {
+				t.Errorf("blob image width = %d, want 1", result.Width)
+			}
+			if status := server.Get(t, prefix+"/apps/sqlapp/blobs/"+result.Hash).Status; status != http.StatusNotFound {
+				t.Errorf("deleted blob status = %d, want 404", status)
+			}
 
-	database, err := sql.Open("sqlite", filepath.Join(server.Home, "data", "sqlapp.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	var body string
-	if err := database.QueryRow("SELECT body FROM notes").Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	if body != "hello from browser" {
-		t.Errorf("browser write persisted body = %q", body)
+			database, err := sql.Open("sqlite", filepath.Join(server.Home, "data", "sqlapp.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+			var body string
+			if err := database.QueryRow("SELECT body FROM notes").Scan(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body != "hello from browser" {
+				t.Errorf("browser write persisted body = %q", body)
+			}
+		})
 	}
 }
