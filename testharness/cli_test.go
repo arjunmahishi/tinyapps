@@ -1,8 +1,11 @@
 package testharness
 
 import (
+	"bytes"
 	"debug/buildinfo"
 	"fmt"
+	"image"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -178,10 +181,14 @@ func TestCLIWithoutConfig(t *testing.T) {
 		want []string
 		fail bool
 	}{
-		{"root help", []string{"--help"}, []string{"Usage: tinyapps [command]", "skill", "delete", "list", "version"}, false},
+		{"root help", []string{"--help"}, []string{"Usage: tinyapps [command]", "skill", "delete", "list", "screenshot", "version"}, false},
 		{"skill help", []string{"skill", "-h"}, []string{"Usage: tinyapps skill"}, false},
 		{"delete help", []string{"delete", "--help"}, []string{"Usage: tinyapps delete <apps|artifacts> <name>"}, false},
 		{"list help", []string{"list", "--help"}, []string{"Usage: tinyapps list [apps|artifacts]"}, false},
+		{"screenshot help", []string{"screenshot", "--help"}, []string{"Usage: tinyapps screenshot <apps|artifacts> <name> [dir] [--size WxH[,WxH...]]", "defaults to 390x844, 768x1024, and 1440x900"}, false},
+		{"screenshot missing page", []string{"screenshot", "apps", "todo"}, []string{"no such app: todo"}, true},
+		{"screenshot invalid kind", []string{"screenshot", "pages", "todo"}, []string{"invalid kind: pages"}, true},
+		{"screenshot invalid size", []string{"screenshot", "apps", "todo", "--size", "wide"}, []string{`invalid size "wide"`, "Usage: tinyapps screenshot"}, true},
 		{"version help", []string{"version", "--help"}, []string{"Usage: tinyapps version"}, false},
 		{"version", []string{"version"}, wantVersion, false},
 		{"version rejects arguments", []string{"version", "extra"}, []string{"Usage: tinyapps version"}, true},
@@ -545,5 +552,119 @@ func TestDeleteRejectsSymlinkedParentEscape(t *testing.T) {
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("parent symlink changed: info = %v, err = %v", info, err)
+	}
+}
+
+func TestScreenshotCapturesResponsivePages(t *testing.T) {
+	if os.Getenv("TINYAPPS_TEST_BROWSER") != "1" {
+		t.Skip("run make test-browser-go to run the browser check")
+	}
+	const responsiveCSS = `
+<style>
+  html, body { margin: 0; padding: 0; }
+  body { height: 2000px; background: rgb(0, 0, 255); }
+  @media (max-width: 600px) { body { background: rgb(255, 0, 0); } }
+  @media (min-width: 601px) and (max-width: 1000px) { body { background: rgb(0, 255, 0); } }
+  #status { position: absolute; left: 0; top: 0; width: 40px; height: 40px; background: rgb(255, 0, 255); }
+</style>`
+	const appPage = `<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">` + responsiveCSS + `
+<style>#status { background: rgb(255, 255, 255); }</style>
+<div id="status"></div>
+<script>
+(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const rows = await app.sql("SELECT 'ok' AS value");
+  if (rows[0].value === "ok") document.getElementById("status").style.background = "rgb(255, 0, 255)";
+})();
+</script>`
+	const artifactPage = `<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">` + responsiveCSS + `
+<div id="status"></div>`
+
+	type expectedSize struct {
+		width, height int
+		background    [3]uint32
+	}
+	defaultSizes := []expectedSize{
+		{390, 844, [3]uint32{0xffff, 0, 0}},
+		{768, 1024, [3]uint32{0, 0xffff, 0}},
+		{1440, 900, [3]uint32{0, 0, 0xffff}},
+	}
+
+	for _, tt := range []struct {
+		name   string
+		kind   string
+		ref    string
+		prefix string
+		page   string
+		args   []string
+		sizes  []expectedSize
+	}{
+		{"app", "apps", "todo", "", appPage, nil, defaultSizes},
+		{"prefixed artifact", "artifacts", "report", "/tinyapps", artifactPage, nil, defaultSizes},
+		{"custom sizes", "apps", "todo", "", appPage, []string{"--size", "390x844,1440x900"}, []expectedSize{defaultSizes[0], defaultSizes[2]}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "home")
+			page := filepath.Join(home, "web", tt.kind, tt.ref+".html")
+			if err := os.MkdirAll(filepath.Dir(page), 0o777); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(page, []byte(tt.page), 0o666); err != nil {
+				t.Fatal(err)
+			}
+			outDir := filepath.Join(t.TempDir(), "shots")
+			cmdArgs := append([]string{"screenshot", tt.kind, tt.ref, outDir}, tt.args...)
+			result := runProcess(t, 60*time.Second, map[string]string{
+				"TINYAPPS_HOME":      home,
+				"TINYAPPS_BASE_PATH": tt.prefix,
+			}, cmdArgs...)
+			if result.ExitCode != 0 || result.Stderr != "" {
+				t.Fatalf("screenshot exited %d\nstdout: %s\nstderr: %s", result.ExitCode, result.Stdout, result.Stderr)
+			}
+			lines := strings.Split(strings.TrimSpace(result.Stdout), "\n")
+			if len(lines) != len(tt.sizes) {
+				t.Fatalf("printed %d paths, want %d: %q", len(lines), len(tt.sizes), result.Stdout)
+			}
+			entries, err := os.ReadDir(outDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != len(tt.sizes) {
+				t.Errorf("wrote %d files, want %d", len(entries), len(tt.sizes))
+			}
+			base := tt.kind + "-" + strings.ReplaceAll(tt.ref, "/", "-")
+			for i, size := range tt.sizes {
+				path := filepath.Join(outDir, fmt.Sprintf("%s-%dx%d.png", base, size.width, size.height))
+				if lines[i] != path {
+					t.Errorf("path %d = %q, want %q", i, lines[i], path)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("read screenshot: %v", err)
+				}
+				img, err := png.Decode(bytes.NewReader(data))
+				if err != nil {
+					t.Fatalf("decode screenshot: %v", err)
+				}
+				if got := img.Bounds().Dx(); got != size.width {
+					t.Errorf("width = %d, want %d", got, size.width)
+				}
+				if got := img.Bounds().Dy(); got < 2000 {
+					t.Errorf("full-page height = %d, want at least 2000", got)
+				}
+				assertPixel(t, img, 10, 10, [3]uint32{0xffff, 0, 0xffff})
+				assertPixel(t, img, size.width-10, 10, size.background)
+			}
+		})
+	}
+}
+
+func assertPixel(t *testing.T, img image.Image, x, y int, want [3]uint32) {
+	t.Helper()
+	r, g, b, _ := img.At(x, y).RGBA()
+	if got := [3]uint32{r, g, b}; got != want {
+		t.Errorf("pixel (%d, %d) = %v, want %v", x, y, got, want)
 	}
 }

@@ -33,6 +33,14 @@ func resolveHome() (string, error) {
 	return filepath.Clean(home), nil
 }
 
+func resolveBasePath() (string, error) {
+	basePath := os.Getenv("TINYAPPS_BASE_PATH")
+	if basePath != "" && (!basePathPattern.MatchString(basePath) || path.Clean(basePath) != basePath) {
+		return "", fmt.Errorf("invalid TINYAPPS_BASE_PATH %q: expected a clean URL path such as /tinyapps", basePath)
+	}
+	return basePath, nil
+}
+
 // LoadConfig reads the tinyapps environment settings and applies defaults.
 func LoadConfig() (Config, error) {
 	home, err := resolveHome()
@@ -62,9 +70,9 @@ func LoadConfig() (Config, error) {
 		}
 	}
 
-	basePath := os.Getenv("TINYAPPS_BASE_PATH")
-	if basePath != "" && (!basePathPattern.MatchString(basePath) || path.Clean(basePath) != basePath) {
-		return Config{}, fmt.Errorf("invalid TINYAPPS_BASE_PATH %q: expected a clean URL path such as /tinyapps", basePath)
+	basePath, err := resolveBasePath()
+	if err != nil {
+		return Config{}, err
 	}
 
 	return Config{

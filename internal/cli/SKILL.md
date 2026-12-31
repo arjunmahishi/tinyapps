@@ -31,6 +31,9 @@ The app and you may write at the same time; keep transactions short.
 ## Files
 `const hash = await app.putBlob(file)` stores a `File` or `Blob` beside the database and returns its SHA-256; no size limit. Serve it at `<base>/apps/<name>/blobs/<hash>` (for example in `<img src>`). Blob GETs support single HTTP byte ranges (`206 Partial Content`, `Content-Range`, `Accept-Ranges: bytes`) for audio/video streaming and seeking. `await app.deleteBlob(hash)` removes it. Keep filenames and other metadata in SQLite.
 
+## Screenshots
+Use `tinyapps screenshot apps <name>` (or `artifacts`) to see your work. It renders the page in headless Chrome, saves full-page PNGs in the current directory or the optional `dir` argument, and prints each file path. Pass `--size 390x844,1440x900` (or repeat `--size`; defaults to 390x844, 768x1024, and 1440x900) to choose resolutions. Open the PNGs to check layout, overflow, and responsive breakpoints. Requires Google Chrome or Chromium on the machine.
+
 ## Delete (only when asked; permanent)
 `tinyapps delete apps <name>` or `tinyapps delete artifacts <name>` (use `<folder>/<name>` for foldered items).
 

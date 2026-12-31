@@ -1,0 +1,28 @@
+<script>
+window.app = (() => {
+  const api = __API__;
+  async function request(path, init) {
+    const res = await fetch(api + path, init);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || res.statusText);
+    return body.rows ?? body.hash;
+  }
+  return {
+    name: __NAME__,
+    async sql(sql, params = []) {
+      return request("/sql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sql, params }),
+      });
+    },
+    async putBlob(blob) {
+      return request("/blobs", { method: "POST", body: blob });
+    },
+    async deleteBlob(hash) {
+      if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("invalid blob hash");
+      return request("/blobs/" + hash, { method: "DELETE" });
+    },
+  };
+})();
+</script>

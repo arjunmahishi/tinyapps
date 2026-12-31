@@ -23,17 +23,21 @@ import (
 var skillMarkdown string
 
 type command struct {
-	name     string
-	summary  string
-	required []string
-	optional []string
-	run      func([]string) error
+	name       string
+	summary    string
+	help       string
+	required   []string
+	optional   []string
+	flagsUsage string
+	setupFlags func(*flag.FlagSet)
+	run        func([]string) error
 }
 
 var commands = []command{
 	{name: "skill", summary: "Print the tinyapps agent skill", run: printSkill},
 	{name: "delete", summary: "Permanently remove a page and its data", required: []string{"<apps|artifacts>", "<name>"}, run: deletePage},
 	{name: "list", summary: "List apps and artifacts with their file paths", optional: []string{"apps|artifacts"}, run: listPages},
+	screenshotCommand(),
 	{name: "version", summary: "Print the build version", run: printVersion},
 }
 
@@ -44,6 +48,9 @@ func (cmd command) usage() string {
 	}
 	for _, arg := range cmd.optional {
 		usage += " [" + arg + "]"
+	}
+	if cmd.flagsUsage != "" {
+		usage += " " + cmd.flagsUsage
 	}
 	return usage
 }
@@ -61,24 +68,53 @@ func rootHelp() string {
 	var help strings.Builder
 	help.WriteString(rootUsage + "\n\nStart the server when no command is given.\n\nCommands:\n")
 	for _, cmd := range commands {
-		fmt.Fprintf(&help, "  %-8s %s\n", cmd.name, cmd.summary)
+		fmt.Fprintf(&help, "  %-10s %s\n", cmd.name, cmd.summary)
 	}
 	help.WriteString("\nRun tinyapps <command> --help for command usage.\n")
 	return help.String()
 }
 
-func parseFlags(name string, args []string) ([]string, error) {
+func parseFlags(name string, args []string, setupFlags func(*flag.FlagSet)) ([]string, error) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	if err := flags.Parse(args); err != nil {
+	if setupFlags == nil {
+		if err := flags.Parse(args); err != nil {
+			return nil, err
+		}
+		return flags.Args(), nil
+	}
+	setupFlags(flags)
+	var flagArgs, positionals []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positionals = append(positionals, arg)
+			continue
+		}
+		flagArgs = append(flagArgs, arg)
+		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if f := flags.Lookup(name); f != nil && !hasValue {
+			if boolFlag, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !boolFlag.IsBoolFlag() {
+				if i+1 < len(args) {
+					i++
+					flagArgs = append(flagArgs, args[i])
+				}
+			}
+		}
+	}
+	if err := flags.Parse(flagArgs); err != nil {
 		return nil, err
 	}
-	return flags.Args(), nil
+	return positionals, nil
 }
 
 // Run executes the tinyapps command-line entry point.
 func Run(args []string) error {
-	args, err := parseFlags("tinyapps", args)
+	args, err := parseFlags("tinyapps", args, nil)
 	if errors.Is(err, flag.ErrHelp) {
 		return printHelp(rootHelp())
 	}
@@ -97,9 +133,13 @@ func Run(args []string) error {
 		if cmd.name != args[0] {
 			continue
 		}
-		positionals, err := parseFlags("tinyapps "+cmd.name, args[1:])
+		positionals, err := parseFlags("tinyapps "+cmd.name, args[1:], cmd.setupFlags)
 		if errors.Is(err, flag.ErrHelp) {
-			return printHelp(cmd.usage() + "\n\n" + cmd.summary + "\n")
+			description := cmd.summary
+			if cmd.help != "" {
+				description = cmd.help
+			}
+			return printHelp(cmd.usage() + "\n\n" + description + "\n")
 		}
 		if err != nil {
 			return fmt.Errorf("%w\n%s", err, cmd.usage())

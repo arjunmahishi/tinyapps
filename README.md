@@ -88,7 +88,8 @@ SQL and blob requests.
 | `tinyapps` | Start the server |
 | `tinyapps skill` | Print the agent skill as Markdown |
 | `tinyapps list [apps\|artifacts]` | List published pages and their absolute HTML file paths, optionally filtered by type |
-| `tinyapps delete <apps\|artifacts> <name>` | Permanently delete a page and its data, including an app's SQLite database and stored blobs. Use `<folder>/<name>` for a nested page |
+| `tinyapps screenshot <apps\|artifacts> <name> [dir] [--size WxH[,WxH...]]` | Capture full-page PNG screenshots in headless Chrome, saving them in `dir` (default: current directory) and printing their paths. Use `--size` (comma-separated or repeated) to choose resolutions; defaults to 390x844, 768x1024, and 1440x900. Requires Chrome or Chromium |
+| `tinyapps delete <apps\|artifacts> <name>` | Permanently delete a page and its data, including an app’s SQLite database and stored blobs. Use `<folder>/<name>` for a nested page |
 | `tinyapps version` | Show the release tag or `dev`, plus the short commit hash and UTC commit date when available |
 | `tinyapps --help` | List available commands |
 | `tinyapps <command> --help` | Show usage for a command |
